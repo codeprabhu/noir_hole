@@ -9,7 +9,7 @@ pub use geodesic::{
 pub use geodesic_orbital::{OrbitalPlane, integrate_null_geodesic_orbital};
 pub use metric::{PhysicsParams, SchwarzschildMetric};
 pub use redshift::{
-    blackbody_to_rgb, disk_emissivity, disk_rotation_velocity, disk_temperature,
-    disk_velocity_vector, doppler_factor, gravitational_redshift, spiral_density_wave,
-    turbulence_noise,
+    azimuthal_pattern, blackbody_to_rgb, disk_emissivity, disk_rotation_velocity, disk_temperature,
+    disk_velocity_vector, doppler_factor, gravitational_redshift, radial_noise,
+    spiral_density_wave, turbulence_noise,
 };

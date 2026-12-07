@@ -36,7 +36,7 @@ impl Default for DiskShaderParams {
             beaming_factor: 1.0,
             turbulence_strength: 0.1,
             spiral_strength: 0.05,
-            pattern_speed: 0.35,
+            pattern_speed: 4.2,
         }
     }
 }
@@ -93,25 +93,34 @@ pub fn shade_disk(
     let (r, g, b) = crate::physics::blackbody_to_rgb(temp_observed);
     let mut color = Pixel::new(r, g, b) * emissivity * (g_grav_adj * beaming_adj);
 
-    // --- Multi-scale plasma turbulence ---
+    // --- Plasma structure ---
     //
-    // Anchored in world space, on the disk's own (radius, azimuth) grid, and
-    // advected azimuthally so the pattern orbits. Keying it on the pixel
-    // instead would glue the pattern to the frame, which is why orbiting the
-    // camera used to look like nothing moved: the turbulence was rotating
-    // with the viewer rather than with the disk.
+    // Two factors, deliberately separated:
+    //   * radial detail is a function of radius alone, fixed to the material,
+    //     so it is the "which blob is this" identity of a parcel of gas;
+    //   * azimuthal structure is a smooth sum of waves whose phase advances
+    //     with the local orbital phase, so it sweeps around the hole.
+    //
+    // A hash quantised in azimuth was used here first, and made the disk look
+    // static: quantised cells can only hop between neighbours, so a moving
+    // pattern crawls and flickers instead of translating. Smooth waves read as
+    // rotation. Radial structure stays a hash because it is not animated.
     let azimuth = position.z.atan2(position.x);
 
     if shader_params.turbulence_strength > 0.0 {
-        // Azimuth offset by the orbital phase at this radius so the pattern
-        // sweeps around the black hole. Inner material orbits faster, which
-        // stretches the turbulence into arcs.
-        let orbital_phase = time * shader_params.pattern_speed * (6.0 / radius).sqrt();
-        let az = azimuth + orbital_phase;
+        // Differential rotation: phase advances faster at smaller radius, so
+        // the pattern shears into the spiral streaks a real disk shows.
+        let omega = (disk.inner_radius / radius).powf(1.5);
+        let phase = time * shader_params.pattern_speed * omega;
+        let az = azimuth + phase;
 
-        let turb = crate::physics::turbulence_noise(radius, az, 4) * 0.5 + 0.5;
-        let shear = (radius * 6.0 - orbital_phase * 3.0).sin() * 0.5 + 0.5;
-        let combined = turb * 0.75 + shear * 0.25;
+        // Fine radial detail, fixed in the material frame.
+        let radial = crate::physics::radial_noise(radius, 3);
+        // Azimuthal structure at several arm counts, all translating at the
+        // local phase.
+        let azimuthal = crate::physics::azimuthal_pattern(az, radius);
+
+        let combined = radial * 0.40 + azimuthal * 0.85;
 
         color = color * (1.0 + combined * shader_params.turbulence_strength);
     }
@@ -170,13 +179,13 @@ pub mod presets {
     /// restrained plasma structure.
     pub fn interstellar_preset() -> DiskShaderParams {
         DiskShaderParams {
-            inner_temperature_k: 3_250.0,
-            brightness_scale: 2.6,
+            inner_temperature_k: 2_400.0,
+            brightness_scale: 1.55,
             redshift_factor: 0.8,
             beaming_factor: 1.15,
-            turbulence_strength: 0.12,
+            turbulence_strength: 0.45,
             spiral_strength: 0.06,
-            pattern_speed: 0.45,
+            pattern_speed: 4.2,
             ..Default::default()
         }
     }
@@ -199,7 +208,7 @@ pub mod presets {
             beaming_factor: 1.5,
             turbulence_strength: 0.0,
             spiral_strength: 0.0,
-            pattern_speed: 0.45,
+            pattern_speed: 4.2,
             ..Default::default()
         }
     }

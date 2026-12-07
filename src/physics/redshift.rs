@@ -173,3 +173,68 @@ fn polar_hash(r: f32, a: f32, octave: u64) -> u64 {
     h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
     h ^ (h >> 31)
 }
+
+/// Radial detail of the plasma, fixed in the material frame.
+///
+/// A value-noise sum in radius only. Because it does not depend on azimuth
+/// or time it describes *which* parcel of gas this is — the identity of a
+/// swirl — which is what makes the disk look like a coherent rotating sheet
+/// rather than a screen-space texture.
+pub fn radial_noise(radius: f32, octaves: u32) -> f32 {
+    let mut total = 0.0f32;
+    let mut amplitude = 1.0f32;
+    let mut frequency = 1.0f32;
+    let mut norm = 0.0f32;
+
+    for octave in 0..octaves {
+        let r = radius * frequency;
+        let ri = (r * 4.0).floor() as i64;
+        // Smooth the cell into the next so the detail is continuous rather
+        // than blocky.
+        let frac = (r * 4.0 - ri as f32).clamp(0.0, 1.0);
+        let smooth = frac * frac * (3.0 - 2.0 * frac);
+
+        let h0 = radial_hash(ri, octave as u64);
+        let h1 = radial_hash(ri + 1, octave as u64);
+        let v0 = (h0 as f32 / u64::MAX as f32) * 2.0 - 1.0;
+        let v1 = (h1 as f32 / u64::MAX as f32) * 2.0 - 1.0;
+        let value = v0 + (v1 - v0) * smooth;
+
+        total += value * amplitude;
+        norm += amplitude;
+        amplitude *= 0.5;
+        frequency *= 2.0;
+    }
+
+    if norm > 0.0 { total / norm } else { 0.0 }
+}
+
+fn radial_hash(ri: i64, octave: u64) -> u64 {
+    let mut h = (ri as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ octave.wrapping_mul(0x2545_f491_4f6c_dd1d);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h.wrapping_mul(0x94d0_49bb_1331_11eb)
+}
+
+/// Azimuthal plasma structure: smooth waves that translate with the orbital
+/// phase, so the disk visibly spins.
+///
+/// Two arms dominate. That is the legible count: a two-armed spiral shifts by
+/// a large fraction of its own period for a small phase advance, whereas the
+/// five-plus arms this used to carry read as a fine static texture that no
+/// amount of rotation makes obvious. A third arm and a fine lobe sit on top
+/// for detail, and all of them are plain sinusoids, which is what gives clean
+/// translation instead of a quantised crawl.
+pub fn azimuthal_pattern(azimuth: f32, radius: f32) -> f32 {
+    // Two arms close in, three further out, as a differential-rotation disk
+    // would wind them.
+    let arms = if radius < 11.0 { 2.0 } else { 3.0 };
+
+    let main = (arms * azimuth).sin();
+    let third = (3.0 * azimuth + 0.7).sin() * 0.40;
+    let fine = (5.0 * azimuth + 1.9).cos() * 0.20;
+
+    (main + third + fine) / 1.60
+}
