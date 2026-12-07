@@ -1,3 +1,4 @@
+pub mod bloom;
 pub mod compositing;
 pub mod disk_shader;
 pub mod ray_march;
@@ -17,6 +18,7 @@ pub struct CpuRenderer {
     config: ray_march::RayMarchConfig,
     shader_params: disk_shader::DiskShaderParams,
     compositing_config: CompositingConfig,
+    bloom_config: bloom::BloomConfig,
     frame_count: u32,
     master_seed: u64,
 }
@@ -46,6 +48,7 @@ impl CpuRenderer {
             config: ray_march::RayMarchConfig::default(),
             shader_params: disk_shader::DiskShaderParams::default(),
             compositing_config: CompositingConfig::default(),
+            bloom_config: bloom::BloomConfig::default(),
             frame_count: 0,
             master_seed: 0,
         }
@@ -60,6 +63,7 @@ impl CpuRenderer {
             config: ray_march,
             shader_params: shader,
             compositing_config: compositing,
+            bloom_config: bloom::BloomConfig::default(),
             frame_count: 0,
             master_seed: 0,
         }
@@ -82,6 +86,10 @@ impl CpuRenderer {
 
     pub fn set_compositing(&mut self, compositing: CompositingConfig) {
         self.compositing_config = compositing;
+    }
+
+    pub fn set_bloom(&mut self, bloom: bloom::BloomConfig) {
+        self.bloom_config = bloom;
     }
 }
 
@@ -132,7 +140,9 @@ impl RenderBackend for CpuRenderer {
                         (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera.tan_half_fov;
                     let ray = camera.generate_ray(ndc_x, ndc_y);
 
-                    let mut pixel = ray_march::trace_ray(
+                    // Trace in HDR. Tone mapping happens after bloom, so
+                    // the glow has values above 1.0 to work with.
+                    let pixel = ray_march::trace_ray(
                         ray,
                         scene,
                         &params,
@@ -143,9 +153,28 @@ impl RenderBackend for CpuRenderer {
                         time,
                         master_seed,
                     );
+                    row.push(pixel);
+                }
+                row
+            })
+            .collect();
 
-                    // Post-process per pixel. Exposure comes first, in linear
-                    // space, before tone mapping.
+        for (y, row) in rows.into_iter().enumerate() {
+            for (x, pixel) in row.into_iter().enumerate() {
+                framebuffer.set(x as u32, y as u32, pixel);
+            }
+        }
+
+        // Bloom on the assembled HDR radiance, in parallel over rows.
+        bloom::apply_bloom(framebuffer, &self.bloom_config);
+
+        // Tone map, vignette, grain: per-pixel, parallel.
+        let pp_rows: Vec<Vec<crate::renderer::backend::Pixel>> = (0..height)
+            .into_par_iter()
+            .map(|y| {
+                let mut row = Vec::with_capacity(width as usize);
+                for x in 0..width {
+                    let mut pixel = framebuffer.get(x, y);
                     compositing::post_process_pixel(
                         &mut pixel,
                         x,
@@ -164,7 +193,7 @@ impl RenderBackend for CpuRenderer {
             })
             .collect();
 
-        for (y, row) in rows.into_iter().enumerate() {
+        for (y, row) in pp_rows.into_iter().enumerate() {
             for (x, pixel) in row.into_iter().enumerate() {
                 framebuffer.set(x as u32, y as u32, pixel);
             }

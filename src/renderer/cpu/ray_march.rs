@@ -121,7 +121,13 @@ pub fn trace_ray(
         };
     }
 
-    accumulated_color.clamp()
+    // Keep the frame in HDR; the tone mapper owns the final clamp so the
+    // bright inner disk can bloom.
+    Pixel::new(
+        accumulated_color.r.max(0.0),
+        accumulated_color.g.max(0.0),
+        accumulated_color.b.max(0.0),
+    )
 }
 
 /// Shared integration entry point (orbital-plane formulation).

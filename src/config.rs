@@ -67,6 +67,12 @@ pub struct Cli {
     #[arg(long, help = "Film grain strength [0-1]")]
     pub grain: Option<f32>,
 
+    #[arg(long, help = "Disable bloom")]
+    pub no_bloom: bool,
+
+    #[arg(long, help = "Exposure multiplier (linear)")]
+    pub exposure: Option<f32>,
+
     #[arg(long, help = "Screenshot output path")]
     pub screenshot: Option<PathBuf>,
 
@@ -112,6 +118,18 @@ pub enum Commands {
         vignette: f32,
         #[arg(long, default_value_t = 0.0, help = "Film grain strength [0-1]")]
         grain: f32,
+        #[arg(long, help = "Disable bloom")]
+        no_bloom: bool,
+        #[arg(long, default_value_t = 0.30, help = "Bloom strength [0-2]")]
+        bloom_strength: f32,
+        #[arg(
+            long,
+            default_value_t = 1.0,
+            help = "Bloom threshold (linear radiance)"
+        )]
+        bloom_threshold: f32,
+        #[arg(long, default_value_t = 1.0, help = "Exposure multiplier (linear)")]
+        exposure: f32,
         #[arg(
             long,
             help = "Enable debug layers (background, shadow, disk, lensing, shading, final)"
@@ -294,6 +312,12 @@ pub struct RenderingConfig {
     pub tone_mapping: CompositingToneMapping,
     pub vignette_strength: f32,
     pub film_grain_strength: f32,
+    /// Post-processing controls, individually switchable so each stage can be
+    /// inspected or disabled on its own.
+    pub bloom_enabled: bool,
+    pub bloom_strength: f32,
+    pub bloom_threshold: f32,
+    pub exposure: f32,
 }
 
 impl RenderingConfig {
@@ -314,11 +338,15 @@ impl RenderingConfig {
 impl Default for RenderingConfig {
     fn default() -> Self {
         Self {
-            max_ray_steps: 256,
+            max_ray_steps: 512,
             adaptive_steps: true,
             tone_mapping: CompositingToneMapping::Aces,
-            vignette_strength: 0.3,
+            vignette_strength: 0.25,
             film_grain_strength: 0.0,
+            bloom_enabled: true,
+            bloom_strength: 0.30,
+            bloom_threshold: 1.0,
+            exposure: 1.0,
         }
     }
 }
@@ -496,6 +524,24 @@ impl Config {
                     .map(|r| r.film_grain_strength)
                     .unwrap_or(RenderingConfig::default().film_grain_strength),
             ),
+            bloom_enabled: !cli.no_bloom,
+            bloom_strength: config_file
+                .rendering
+                .as_ref()
+                .map(|r| r.bloom_strength)
+                .unwrap_or(RenderingConfig::default().bloom_strength),
+            bloom_threshold: config_file
+                .rendering
+                .as_ref()
+                .map(|r| r.bloom_threshold)
+                .unwrap_or(RenderingConfig::default().bloom_threshold),
+            exposure: cli.exposure.unwrap_or(
+                config_file
+                    .rendering
+                    .as_ref()
+                    .map(|r| r.exposure)
+                    .unwrap_or(RenderingConfig::default().exposure),
+            ),
         };
         rendering.validate()?;
 
@@ -533,6 +579,10 @@ impl Config {
             tone_map,
             vignette,
             grain,
+            no_bloom,
+            bloom_strength,
+            bloom_threshold,
+            exposure,
             debug_layers,
         ) = match cli.command {
             Some(Commands::Render {
@@ -552,6 +602,10 @@ impl Config {
                 tone_map,
                 vignette,
                 grain,
+                no_bloom,
+                bloom_strength,
+                bloom_threshold,
+                exposure,
                 debug_layers,
             }) => (
                 width,
@@ -570,6 +624,10 @@ impl Config {
                 tone_map,
                 vignette,
                 grain,
+                no_bloom,
+                bloom_strength,
+                bloom_threshold,
+                exposure,
                 debug_layers,
             ),
             Some(Commands::Run) => {
@@ -669,6 +727,10 @@ impl Config {
             tone_mapping: tone_map.into(),
             vignette_strength: vignette.clamp(0.0, 1.0),
             film_grain_strength: grain.clamp(0.0, 1.0),
+            bloom_enabled: !no_bloom,
+            bloom_strength: bloom_strength.clamp(0.0, 4.0),
+            bloom_threshold: bloom_threshold.max(0.0),
+            exposure: exposure.max(0.0),
         };
         rendering.validate()?;
 
@@ -689,17 +751,26 @@ impl Config {
             height,
             output,
             debug_layers,
+            bloom_enabled: config.rendering.bloom_enabled,
+            bloom_strength: config.rendering.bloom_strength,
+            bloom_threshold: config.rendering.bloom_threshold,
+            exposure: config.rendering.exposure,
         };
 
         Ok((config, render_config))
     }
 }
 
-/// Configuration specific to render subcommand.
+/// Configuration specific to the render subcommand.
 #[derive(Debug, Clone)]
 pub struct RenderConfig {
     pub width: u32,
     pub height: u32,
     pub output: PathBuf,
     pub debug_layers: bool,
+    // Per-stage post-processing controls; each can be disabled on its own.
+    pub bloom_enabled: bool,
+    pub bloom_strength: f32,
+    pub bloom_threshold: f32,
+    pub exposure: f32,
 }

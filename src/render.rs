@@ -28,6 +28,18 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
     let mut renderer = CpuRenderer::new();
     renderer.set_quality(&crate::presets::QualityConfig::from_preset(config.quality));
     renderer.set_visual_preset(&crate::presets::visual_preset(config.preset));
+    renderer.set_compositing(crate::renderer::cpu::CompositingConfig {
+        tone_mapping: config.rendering.tone_mapping,
+        vignette_strength: config.rendering.vignette_strength,
+        grain_strength: config.rendering.film_grain_strength,
+        exposure: config.rendering.exposure,
+    });
+    renderer.set_bloom(crate::renderer::cpu::bloom::BloomConfig {
+        enabled: config.rendering.bloom_enabled,
+        threshold: config.rendering.bloom_threshold,
+        strength: config.rendering.bloom_strength,
+        ..crate::renderer::cpu::bloom::BloomConfig::default()
+    });
 
     // Set up deterministic RNG
     let master_seed = if config.seed == 0 {

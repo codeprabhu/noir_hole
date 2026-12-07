@@ -180,7 +180,25 @@ pub fn shade_disk(
         color = color * radial_mod;
     }
 
-    color.clamp()
+    // Return HDR. The final clamp happens in the tone mapper, which needs
+    // values above 1 for the hot inner disk to have somewhere to go.
+    Pixel::new(
+        if color.r.is_finite() {
+            color.r.max(0.0)
+        } else {
+            0.0
+        },
+        if color.g.is_finite() {
+            color.g.max(0.0)
+        } else {
+            0.0
+        },
+        if color.b.is_finite() {
+            color.b.max(0.0)
+        } else {
+            0.0
+        },
+    )
 }
 
 /// Power-law temperature profile: T(r) = T_in * (r_in/r)^exponent
