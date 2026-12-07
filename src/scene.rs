@@ -83,10 +83,15 @@ impl Scene {
             },
             starfield: Starfield {
                 seed: config.seed,
-                density: 1e-4,
-                magnitude_range: (2.0, 8.0),
+                // Fraction of viewing directions that contain a star. Sparse
+                // enough to stay subordinate to the disk, dense enough that
+                // the lensed distortion is visible.
+                density: 3e-3,
+                // Apparent magnitude range: a spread of ~3 mag gives a
+                // realistic range from "obvious" to "barely there".
+                magnitude_range: (1.0, 4.0),
                 color_distribution: ColorDistribution::Blackbody {
-                    temp_range_k: (2000.0, 10000.0),
+                    temp_range_k: (2500.0, 9500.0),
                 },
             },
         }

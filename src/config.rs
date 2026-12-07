@@ -1,4 +1,12 @@
 use crate::error::ConfigError;
+
+/// Camera distance bounds, in units of M (the black hole's mass).
+///
+/// The upper bound has to exceed the default disk outer radius (20M) so the
+/// default camera is outside the disk, which is what makes the classic
+/// lensed image possible at all.
+pub const CAMERA_DISTANCE_MIN: f32 = 4.0;
+pub const CAMERA_DISTANCE_MAX: f32 = 32.0;
 use crate::renderer::cpu::compositing::ToneMapping as CompositingToneMapping;
 use clap::{Parser, Subcommand, ValueEnum};
 use serde::Deserialize;
@@ -20,7 +28,7 @@ pub struct Cli {
     #[arg(long, value_enum, default_value_t = QualityPreset::High, help = "Quality preset")]
     pub quality: QualityPreset,
 
-    #[arg(long, value_enum, default_value_t = VisualPreset::Default, help = "Visual preset")]
+    #[arg(long, value_enum, default_value_t = VisualPreset::Interstellar, help = "Visual preset")]
     pub preset: VisualPreset,
 
     #[arg(long, value_enum, default_value_t = GraphicsBackend::Auto, help = "Graphics backend")]
@@ -169,19 +177,23 @@ pub struct CameraConfig {
 }
 
 impl Default for CameraConfig {
+    /// The default view is the one the renderer is tuned for: far enough
+    /// outside the disk (outer radius 20M) to see it whole, inclined about
+    /// 11 degrees so the lensed rear side is visible, and with a narrow
+    /// enough field of view that the shadow is the clear focal point.
     fn default() -> Self {
         Self {
-            distance: 10.0,
+            distance: 24.0,
             yaw: 0.0,
-            pitch: 0.25,
-            vertical_fov_deg: 60.0,
+            pitch: 0.20,
+            vertical_fov_deg: 45.0,
         }
     }
 }
 
 impl CameraConfig {
     pub fn validate(&self) -> Result<(), ConfigError> {
-        if !(4.0..=24.0).contains(&self.distance) {
+        if !(CAMERA_DISTANCE_MIN..=CAMERA_DISTANCE_MAX).contains(&self.distance) {
             return Err(ConfigError::CameraDistanceOutOfRange(self.distance));
         }
         if !(-1.45..=1.45).contains(&self.pitch) {
@@ -343,7 +355,7 @@ impl Default for Config {
             seed: 0,
             target_fps: 30,
             quality: QualityPreset::High,
-            preset: VisualPreset::Default,
+            preset: VisualPreset::Interstellar,
             graphics_backend: GraphicsBackend::Auto,
             debug: false,
             camera: CameraConfig::default(),

@@ -177,6 +177,8 @@ fn save_debug_layers(
         min_step: 0.01,
         max_step: 0.5,
         error_tolerance: 1e-3,
+        max_dphi: 0.10,
+        max_dr: 0.42,
         max_disk_crossings: 3,
     };
 

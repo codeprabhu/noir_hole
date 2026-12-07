@@ -11,7 +11,7 @@ pub enum ConfigError {
     #[error("Config file I/O error: {0}")]
     ConfigIo(#[from] std::io::Error),
 
-    #[error("Camera distance {0} out of range [4.0, 24.0]")]
+    #[error("Camera distance {0} out of range [4.0, 32.0]")]
     CameraDistanceOutOfRange(f32),
 
     #[error("Camera pitch {0} out of range [-1.45, 1.45] radians")]

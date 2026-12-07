@@ -178,11 +178,25 @@ pub fn integrate_null_geodesic_orbital(
 
         // Termination: escaped (outward and well beyond the scene)
         if dr_sign > 0.0 && r > escape_radius {
+            // Report where and in which direction the ray leaves, so the
+            // background can be sampled with the lensed direction.
+            let e_r = plane.world_radial(phi);
+            let e_phi = plane.world_tangential(phi);
+            let dr = dr_sign * radial_function(r, b, m).max(0.0).sqrt();
+            let dphi = plane.dphi_sign * b / (r * r);
+            let tangent = e_r * dr + e_phi * (r * dphi);
+            let dir = if tangent.length_squared() > 1e-12 {
+                tangent.normalized()
+            } else {
+                prev_dir_world
+            };
             return GeodesicResult::Escaped {
                 steps: total_steps,
                 final_radius: r,
                 total_length,
                 impact_parameter: b,
+                final_position: plane.world_position(r, phi),
+                final_direction: dir,
             };
         }
 
@@ -350,22 +364,19 @@ fn deriv_phi(r: f32, dphi_sign: f32, b: f32) -> f32 {
 /// This keeps the per-step cost roughly constant along the whole trajectory
 /// and lets near-photon rays whirl many times without exhausting the budget.
 fn adaptive_orbital_step(r: f32, m: f32, b: f32, _dr_sign: f32, config: &GeodesicConfig) -> f32 {
-    const MAX_DPHI: f32 = 0.12; // rad per step
-    const MAX_DR: f32 = 0.45; // M per step
-
     let horizon = 2.0 * m;
     let g = radial_function(r, b, m).max(0.0);
 
     // Angular speed: |dφ/dλ| = b / r²
     let dphi_speed = (b / (r * r)).max(1e-4);
-    let step_from_phi = MAX_DPHI / dphi_speed;
+    let step_from_phi = config.max_dphi / dphi_speed;
 
     // Radial speed: |dr/dλ| = sqrt(g). Note this already → 0 at the turning
     // point, so the step self-limits there; no extra cap is needed (and an
     // extra cap makes the ray crawl and exhaust its budget).
     let dr_speed = g.sqrt();
     let step_from_radial = if dr_speed > 1e-4 {
-        MAX_DR / dr_speed
+        config.max_dr / dr_speed
     } else {
         f32::INFINITY
     };

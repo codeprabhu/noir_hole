@@ -4,20 +4,31 @@ use crate::physics::metric::{PhysicsParams, SchwarzschildMetric};
 /// Configuration for geodesic integration.
 #[derive(Clone, Copy, Debug)]
 pub struct GeodesicConfig {
+    /// Hard ceiling on integration steps, as a safety net.
     pub max_steps: u32,
+    /// Use progress-bounded adaptive stepping.
     pub adaptive: bool,
+    /// Smallest permitted affine-parameter step.
     pub min_step: f32,
+    /// Largest permitted affine-parameter step.
     pub max_step: f32,
+    /// Maximum angular progress (radians) per step. Smaller is more accurate
+    /// where the trajectory curves hardest, i.e. near the photon sphere.
+    pub max_dphi: f32,
+    /// Maximum radial progress (in M) per step.
+    pub max_dr: f32,
     pub error_tolerance: f32,
 }
 
 impl Default for GeodesicConfig {
     fn default() -> Self {
         Self {
-            max_steps: 256,
+            max_steps: 384,
             adaptive: true,
             min_step: 0.01,
             max_step: 0.5,
+            max_dphi: 0.12,
+            max_dr: 0.45,
             error_tolerance: 1e-3,
         }
     }
@@ -63,7 +74,7 @@ pub fn integrate_null_geodesic_rk4(
     // but prevents infinite loops from non-escaping rays near critical orbits
     const MAX_PATH_LENGTH: f32 = 200.0;
 
-    // Approximate conserved quantities for legacy integrator
+    // Approximate conserved quantities for the legacy Cartesian integrator.
     let impact_parameter = 0.0f32;
 
     for _ in 0..config.max_steps {
@@ -85,6 +96,8 @@ pub fn integrate_null_geodesic_rk4(
                 final_radius: radius,
                 total_length,
                 impact_parameter,
+                final_position: position,
+                final_direction: direction,
             };
         }
 
@@ -269,6 +282,11 @@ pub enum GeodesicResult {
         final_radius: f32,
         total_length: f32,
         impact_parameter: f32,
+        /// World position at escape.
+        final_position: Vec3,
+        /// Propagation direction at escape. This is the gravitationally
+        /// bent direction, so background lookup is lensed correctly.
+        final_direction: Vec3,
     },
     /// Ray crossed the accretion disk plane (y=0)
     DiskCrossing {

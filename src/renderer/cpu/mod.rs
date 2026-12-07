@@ -72,6 +72,8 @@ impl CpuRenderer {
     pub fn set_quality(&mut self, quality: &crate::presets::QualityConfig) {
         self.config.max_steps = quality.max_ray_steps;
         self.config.adaptive = quality.adaptive_steps;
+        self.config.max_dphi = quality.max_dphi;
+        self.config.max_dr = quality.max_dr;
     }
 
     pub fn set_visual_preset(&mut self, preset: &disk_shader::DiskShaderParams) {

@@ -14,6 +14,10 @@ pub struct RayMarchConfig {
     pub min_step: f32,
     pub max_step: f32,
     pub error_tolerance: f32,
+    /// Maximum angular progress (radians) per integration step.
+    pub max_dphi: f32,
+    /// Maximum radial progress (in M) per integration step.
+    pub max_dr: f32,
     /// Maximum number of disk crossings to track (for lensed images)
     pub max_disk_crossings: u32,
 }
@@ -21,11 +25,13 @@ pub struct RayMarchConfig {
 impl Default for RayMarchConfig {
     fn default() -> Self {
         Self {
-            max_steps: 256,
+            max_steps: 384,
             adaptive: true,
             min_step: 0.01,
             max_step: 0.5,
             error_tolerance: 1e-3,
+            max_dphi: 0.12,
+            max_dr: 0.45,
             max_disk_crossings: 3, // Front + top lensed + bottom lensed
         }
     }
@@ -38,6 +44,8 @@ impl From<RayMarchConfig> for GeodesicConfig {
             adaptive: cfg.adaptive,
             min_step: cfg.min_step,
             max_step: cfg.max_step,
+            max_dphi: cfg.max_dphi,
+            max_dr: cfg.max_dr,
             error_tolerance: cfg.error_tolerance,
         }
     }
@@ -101,10 +109,16 @@ pub fn trace_ray(
     }
 
     if crossings.is_empty() {
-        match result {
-            GeodesicResult::Captured { .. } => return Pixel::BLACK,
-            _ => return shade_starfield(ray, scene, x, y, time, master_seed),
-        }
+        // No disk light on this ray. Sample the background along the bent
+        // direction if the ray escaped; if it was captured, the shadow stays
+        // black.
+        return match result {
+            GeodesicResult::Captured { .. } => Pixel::BLACK,
+            GeodesicResult::Escaped {
+                final_direction, ..
+            } => shade_starfield(final_direction, scene, time, master_seed),
+            _ => shade_starfield(ray.direction, scene, time, master_seed),
+        };
     }
 
     accumulated_color.clamp()
@@ -139,35 +153,45 @@ pub fn trace_ray_crossings(
 }
 
 /// Shade a ray that escaped to the starfield.
-fn shade_starfield(ray: Ray, scene: &Scene, x: u32, y: u32, time: f32, master_seed: u64) -> Pixel {
+///
+/// The direction passed in is the **gravitationally bent** direction at
+/// escape, so the background is gravitationally lensed exactly like the
+/// disk. Stars are hashed in world space rather than per pixel, so they are
+/// stable as the camera moves rather than swimming with the frame grid.
+fn shade_starfield(dir: Vec3, scene: &Scene, time: f32, master_seed: u64) -> Pixel {
     let starfield = &scene.starfield;
 
-    let seed = hash_direction(ray.direction)
-        ^ starfield.seed as u32
-        ^ (x << 16)
-        ^ y
-        ^ (master_seed as u32);
-    let mut star_rng = LcgRng::new(seed as u64);
+    // World-space hash of the escaped direction: neighbouring pixels that
+    // see the same part of the sky see the same stars.
+    let cell = hash_direction(dir);
 
-    // Star density
-    if star_rng.next_u32() % 10000 > (starfield.density * 10000.0) as u32 {
+    let mut star_rng = LcgRng::new(
+        ((cell as u64) << 32) ^ starfield.seed.wrapping_mul(0x9e3779b97f4a7c15) ^ master_seed,
+    );
+
+    // Star density: fraction of directions that contain a star.
+    if star_rng.next_f32() > starfield.density.clamp(0.0, 1.0) {
         return Pixel::BLACK;
     }
 
+    // Colour temperature from the configured distribution.
     let (temp_min, temp_max) = match starfield.color_distribution {
         crate::scene::ColorDistribution::Blackbody { temp_range_k } => temp_range_k,
-        crate::scene::ColorDistribution::Uniform => (2000.0, 10000.0),
+        crate::scene::ColorDistribution::Uniform => (2000.0, 10_000.0),
     };
     let temp = temp_min + star_rng.next_f32() * (temp_max - temp_min);
     let (r, g, b) = crate::physics::blackbody_to_rgb(temp);
 
-    let twinkle = (time * 2.0 + star_rng.next_f32() * 0.01).sin() * 0.3 + 0.7;
-
+    // Apparent magnitude via Pogson's formula, offset by the range's minimum
+    // so the configured range behaves like a magnitude range.
     let mag = starfield.magnitude_range.0
         + star_rng.next_f32() * (starfield.magnitude_range.1 - starfield.magnitude_range.0);
-    let brightness = 10.0_f32.powf(-mag / 2.5);
+    let flux = 10.0_f32.powf(-(mag - starfield.magnitude_range.0) * 0.4);
 
-    Pixel::new(r, g, b) * brightness * twinkle
+    // Slow, low-amplitude scintillation, deterministic per star.
+    let twinkle = (time * 1.5 + star_rng.next_f32() * std::f32::consts::TAU).sin() * 0.08 + 1.0;
+
+    Pixel::new(r, g, b) * (flux * twinkle)
 }
 
 /// Simple hash of direction for reproducible star generation.

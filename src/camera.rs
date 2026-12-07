@@ -1,4 +1,4 @@
-use crate::config::CameraConfig;
+use crate::config::{CAMERA_DISTANCE_MAX, CAMERA_DISTANCE_MIN, CameraConfig};
 use crate::math::{Ray, Vec3};
 
 #[derive(Debug, Clone)]
@@ -12,7 +12,9 @@ pub struct Camera {
 impl Camera {
     pub fn new(config: &CameraConfig) -> Self {
         Self {
-            distance: config.distance.clamp(4.0, 24.0),
+            distance: config
+                .distance
+                .clamp(CAMERA_DISTANCE_MIN, CAMERA_DISTANCE_MAX),
             yaw: config.yaw,
             pitch: config.pitch.clamp(-1.45, 1.45),
             vertical_fov: config.vertical_fov_deg.to_radians(),
@@ -50,7 +52,7 @@ impl Camera {
     }
 
     pub fn zoom(&mut self, amount: f32) {
-        self.distance = (self.distance + amount).clamp(4.0, 24.0);
+        self.distance = (self.distance + amount).clamp(CAMERA_DISTANCE_MIN, CAMERA_DISTANCE_MAX);
     }
 }
 

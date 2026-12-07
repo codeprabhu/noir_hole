@@ -69,7 +69,7 @@ impl RenderBackend for TerminalBackend {
         let mut cpu = crate::renderer::cpu::CpuRenderer::new();
         cpu.set_master_seed(self.master_seed);
         cpu.set_quality(&crate::presets::QualityConfig::from_preset(
-            crate::config::QualityPreset::Low,
+            crate::config::QualityPreset::Medium,
         ));
         cpu.set_visual_preset(&crate::renderer::cpu::disk_shader::presets::interstellar_preset());
 
