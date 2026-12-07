@@ -1,75 +1,78 @@
 # Noir Hole
 
-![Noir Hole terminal render](image.png)
+A black-hole visualization engine in Rust, with an exact Schwarzschild
+optical model at its core. Renders either to a terminal or to a PNG file;
+there is no separate physics or shading path for the two, so they cannot
+drift apart.
 
-**Noir Hole** is a lightweight black-hole renderer written in Rust. It runs directly in the terminal using truecolor ANSI output and renders an animated accretion disk, event horizon, starfield, and approximate gravitational lensing.
+## Usage
 
-## Features
+Interactive terminal view:
 
-- Curved ray paths for real-time gravitational-lensing effects
-- Dark event horizon with depth ordering
-- Animated orange-red accretion disk
-- Twinkling procedural starfield
-- Mouse-controlled camera orbit
-- Keyboard and mouse-wheel zoom
-- 2×2 terminal-cell compositor for smoother output
-- Buffered terminal output and adaptive ray marching
-- Small, optimized release binary
-
-## Requirements
-
-- Rust 1.85+ with Cargo (the minimum stable release for edition 2024)
-- A terminal supporting ANSI truecolor and Unicode block characters
-- A terminal size of at least a few rows and columns
-
-## Run
-
-```bash
+```sh
 cargo run --release
 ```
 
-Build the optimized executable without running it:
+Offline image (needs no terminal and no window):
 
-```bash
-cargo build --release
-./target/release/noir_hole
+```sh
+cargo run --release -- render --output blackhole.png --width 1920 --height 1080
 ```
 
-## Controls
+### Common flags
 
-| Input | Action |
-| --- | --- |
-| Left-mouse drag | Orbit the camera |
-| Mouse wheel up / `+` / `=` / `↑` | Zoom in |
-| Mouse wheel down / `-` / `↓` | Zoom out |
-| `q` or `Esc` | Quit |
-
-## Project layout
-
-```text
-src/
-├── app.rs                 # Application loop and frame timing
-├── camera.rs              # Camera state and ray generation
-├── input.rs               # Keyboard and mouse handling
-├── math/
-│   └── vec3.rs            # 3D vector operations
-├── renderer/
-│   ├── geometry.rs        # Analytic geometry helpers
-│   ├── mod.rs             # Ray-tracing pipeline and shading
-│   ├── ray.rs             # Ray representation
-│   ├── scene.rs           # Scene constants
-│   └── shading.rs         # Pixel representation
-└── terminal/
-    └── display.rs         # ANSI terminal compositor
 ```
+--preset <interstellar|scientific|high-contrast|default>
+--quality <low|medium|high|ultra>     integration accuracy
+--distance <M>  --pitch <rad>  --yaw <rad>  --fov <deg>
+--disk-inner <M>  --disk-outer <M>  --mass <M>
+--tone-map <none|reinhard|aces|agx>
+--vignette <0-1>  --grain <0-1>  --exposure <x>
+--no-bloom  --bloom-strength <x>  --bloom-threshold <x>
+--debug-layers    one PNG per pipeline stage
+--seed <n>        0 = random
+```
+
+Controls in the terminal: drag to orbit, wheel or `+`/`-` to zoom, `q` or
+`Esc` to quit.
+
+## What it models
+
+- **Geodesics.** Null geodesics are integrated in the Schwarzschild orbital
+  plane, which conserves energy and angular momentum analytically. The
+  photon sphere at r = 3M and the critical impact parameter b = 3√3 M (≈5.196 M)
+  fall out of that formulation rather than being approximated.
+- **Lensing.** Because E and L are conserved exactly, rays whip around the
+  photon sphere and cross the disk plane more than once, which is where the
+  lensed arcs above and below the shadow, and the photon ring just outside
+  the silhouette, come from.
+- **Disk.** A Novak-Thorne-style thin-disk temperature profile with the
+  zero-torque inner boundary, Keplerian rotation, gravitational redshift,
+  and relativistic beaming proportional to g^4 — so the approaching side is
+  both bluer and brighter than the receding side.
+- **Background.** Sampled along the gravitationally bent escape direction,
+  so stars are lensed too. Deterministic from the seed.
+- **Post-processing.** HDR radiance, exposure, filmic tone mapping, bloom,
+  vignette, grain. Each stage can be disabled on its own.
+
+Units are geometric (G = c = 1), so M = 1 puts the horizon at r = 2, the
+photon sphere at 3, and the ISCO at 6. The renderer is an Interstellar
+inspired visualization, not a claim of exact general relativity: see
+`docs/rendering_audit.md` for the approximations and their limits.
 
 ## Performance
 
-The renderer uses cached camera bases, adaptive ray-march steps, early ray rejection, buffered terminal writes, and a 30 FPS frame cap. Release builds also use LTO, stripped symbols, a single codegen unit, and `panic = "abort"`.
+Ray-parallel on all cores. At 1920x1080 the default (High) quality renders
+in roughly 1.4 s on 16 cores; a 200x60 terminal frame traces in about 10 ms.
+Quality controls integration accuracy (progress bounds per step), not just
+a step ceiling, so the low tier is still correct, just coarser.
 
-The lensing model is an efficient visual approximation of curved null-ray paths rather than a full general-relativity simulation. It is designed to remain responsive in a terminal while retaining the characteristic warped disk and dark-hole silhouette.
+## Building
 
-## License
+```sh
+cargo build --release
+cargo test --release
+```
 
-Noir Hole is licensed under the MIT License. See [LICENSE](LICENSE) for the
-full license text.
+Requires Rust 2024 edition. No GPU, no system libraries beyond a working
+terminal for the interactive mode.
