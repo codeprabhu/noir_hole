@@ -128,7 +128,7 @@ pub enum Commands {
             help = "Bloom threshold (linear radiance)"
         )]
         bloom_threshold: f32,
-        #[arg(long, default_value_t = 1.0, help = "Exposure multiplier (linear)")]
+        #[arg(long, default_value_t = 1.7, help = "Exposure multiplier (linear)")]
         exposure: f32,
         #[arg(
             long,
@@ -350,7 +350,7 @@ impl Default for RenderingConfig {
             bloom_enabled: true,
             bloom_strength: 0.30,
             bloom_threshold: 1.0,
-            exposure: 1.0,
+            exposure: 1.7,
         }
     }
 }

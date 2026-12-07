@@ -17,7 +17,13 @@ use std::time::Instant;
 pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), RenderError> {
     let start_time = Instant::now();
 
-    // Initialize scene
+    // Initialize scene. A seed of 0 means "pick one", and the starfield is
+    // the only consumer of the render seed, so it has to be resolved here
+    // before the scene is built rather than on the renderer.
+    let mut config = config;
+    if config.seed == 0 {
+        config.seed = rand::random();
+    }
     let scene = Scene::from_config(&config);
     scene.validate()?;
 
@@ -41,19 +47,11 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
         ..crate::renderer::cpu::bloom::BloomConfig::default()
     });
 
-    // Set up deterministic RNG
-    let master_seed = if config.seed == 0 {
-        rand::random()
-    } else {
-        config.seed
-    };
-    renderer.set_master_seed(master_seed);
-
     // Create framebuffer
     let mut framebuffer = FrameBuffer::new(render_config.width, render_config.height);
 
     // Initialize RNG streams
-    let mut rng_streams = RngStreams::new(master_seed);
+    let mut rng_streams = RngStreams::new(config.seed);
 
     // Render frame
     eprintln!(
@@ -75,7 +73,7 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
     eprintln!("Render time: {:.2?}", render_time);
 
     // Compute and print statistics
-    print_render_stats(&framebuffer, &config, master_seed);
+    print_render_stats(&framebuffer, &config, config.seed);
 
     // Save debug layers if requested
     if render_config.debug_layers {
@@ -83,7 +81,7 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
             &config,
             &scene,
             &camera_frame,
-            master_seed,
+            config.seed,
             render_config.width,
             render_config.height,
             &render_config.output,
@@ -171,7 +169,7 @@ fn save_debug_layers(
     config: &Config,
     scene: &Scene,
     camera_frame: &crate::camera::CameraFrame,
-    master_seed: u64,
+    seed: u64,
     width: u32,
     height: u32,
     base_output: &std::path::Path,
@@ -224,7 +222,7 @@ fn save_debug_layers(
             let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera_frame.tan_half_fov;
             let ray = camera_frame.generate_ray(ndc_x, ndc_y);
 
-            let starfield_pixel = render_starfield_only(ray, scene, x, y, master_seed);
+            let starfield_pixel = render_starfield_only(ray, scene, x, y, seed);
             bg_buffer.set(x, y, starfield_pixel);
         }
     }
@@ -428,22 +426,13 @@ fn warm_colormap(t: f32) -> Pixel {
 }
 
 /// Render starfield only (for debug layer).
-fn render_starfield_only(
-    ray: crate::math::Ray,
-    scene: &Scene,
-    x: u32,
-    y: u32,
-    master_seed: u64,
-) -> Pixel {
+fn render_starfield_only(ray: crate::math::Ray, scene: &Scene, x: u32, y: u32, seed: u64) -> Pixel {
     use crate::renderer::cpu::ray_march::hash_direction;
     use crate::rng::LcgRng;
 
     let starfield = &scene.starfield;
-    let seed = hash_direction(ray.direction)
-        ^ starfield.seed as u32
-        ^ (x << 16)
-        ^ y
-        ^ (master_seed as u32);
+    let seed =
+        hash_direction(ray.direction) ^ starfield.seed as u32 ^ (x << 16) ^ y ^ (seed as u32);
     let mut star_rng = LcgRng::new(seed as u64);
 
     if star_rng.next_u32() % 10000 > (starfield.density * 10000.0) as u32 {

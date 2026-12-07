@@ -100,11 +100,12 @@ pub fn shade_disk(
     // instead would glue the pattern to the frame, which is why orbiting the
     // camera used to look like nothing moved: the turbulence was rotating
     // with the viewer rather than with the disk.
+    let azimuth = position.z.atan2(position.x);
+
     if shader_params.turbulence_strength > 0.0 {
-        // Azimuth in the disk plane, offset by the orbital phase at this
-        // radius so the whole pattern sweeps around the black hole. Inner
-        // material orbits faster, which stretches the turbulence into arcs.
-        let azimuth = position.z.atan2(position.x);
+        // Azimuth offset by the orbital phase at this radius so the pattern
+        // sweeps around the black hole. Inner material orbits faster, which
+        // stretches the turbulence into arcs.
         let orbital_phase = time * shader_params.pattern_speed * (6.0 / radius).sqrt();
         let az = azimuth + orbital_phase;
 
@@ -117,10 +118,9 @@ pub fn shade_disk(
 
     // --- Spiral density wave ---
     if shader_params.spiral_strength > 0.0 {
-        let phi = position.z.atan2(position.x);
         let spiral = crate::physics::spiral_density_wave(
             radius,
-            phi,
+            azimuth,
             time,
             2,
             0.3,
@@ -170,8 +170,8 @@ pub mod presets {
     /// restrained plasma structure.
     pub fn interstellar_preset() -> DiskShaderParams {
         DiskShaderParams {
-            inner_temperature_k: 3_700.0,
-            brightness_scale: 3.0,
+            inner_temperature_k: 3_250.0,
+            brightness_scale: 2.6,
             redshift_factor: 0.8,
             beaming_factor: 1.15,
             turbulence_strength: 0.12,

@@ -70,7 +70,7 @@ inspired visualization, not a claim of exact general relativity.
 ## Performance
 
 Ray-parallel on all cores. At 1920x1080 the default (High) quality renders
-in roughly 1.4 s on 16 cores; a 200x60 terminal frame traces in about 10 ms.
+in roughly 3.5 s on 16 cores; a 200x60 terminal frame traces in about 10 ms.
 Quality controls integration accuracy (progress bounds per step), not just
 a step ceiling, so the low tier is still correct, just coarser.
 

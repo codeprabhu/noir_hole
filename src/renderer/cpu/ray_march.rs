@@ -157,36 +157,29 @@ fn shade_starfield(dir: Vec3, scene: &Scene, time: f32) -> Pixel {
         return Pixel::BLACK;
     }
 
-    // Three directions per cell, on a coarse lattice: one anchor star (rare
-    // and bright), a mid-tier star, and a faint star. Layering is what breaks
-    // up the regular grid a single hash produces.
-    let anchor = Vec3::new(
+    // One lattice, one RNG stream per cell. The three tiers draw sequentially
+    // from the same stream rather than each seeding its own, which saves two
+    // constructions on the overwhelming majority of rays that see no star.
+    let cell = encode_cell(Vec3::new(
         dir.x * STAR_GRID.x,
         dir.y * STAR_GRID.y,
         dir.z * STAR_GRID.z,
-    );
-    let cell = encode_cell(anchor);
-
+    ));
     let salt = starfield.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
 
-    // --- Bright anchor stars: rare, saturated, slightly glowy ---
-    let mut rng = LcgRng::new(cell ^ salt ^ 0x51ed_2701);
-    let anchor_roll = rng.next_f32();
-    if anchor_roll < density * ANCHOR_FRACTION {
+    let mut rng = LcgRng::new(cell ^ salt);
+
+    // Bright anchor stars: rare and saturated.
+    if rng.next_f32() < density * ANCHOR_FRACTION {
         return star_color(&mut rng, scene, time, true);
     }
-
-    // --- Mid-tier stars ---
-    let mid = LcgRng::new(cell ^ salt ^ 0xa3b1_9c2f).next_f32();
-    if mid < density * MID_FRACTION {
-        let mut r = LcgRng::new(cell ^ salt ^ 0x7f4a_7c15_51ed);
-        return star_color(&mut r, scene, time, false);
+    // Mid-tier stars.
+    if rng.next_f32() < density * MID_FRACTION {
+        return star_color(&mut rng, scene, time, false);
     }
-
-    // --- Faint background population ---
-    let mut r = LcgRng::new(cell ^ salt ^ 0x2545_f491_4f6c_dd1d);
-    if r.next_f32() < density {
-        return star_color(&mut r, scene, time, false);
+    // Faint background population.
+    if rng.next_f32() < density {
+        return star_color(&mut rng, scene, time, false);
     }
 
     Pixel::BLACK

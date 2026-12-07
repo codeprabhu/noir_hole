@@ -12,51 +12,47 @@ pub enum ToneMapping {
 }
 
 /// Apply tone mapping to a pixel.
+///
+/// Tone mapping is applied to the brightest channel and the result is used to
+/// scale all three. Mapping the channels independently compresses them all
+/// into a narrow band once the radiance is well above 1, which is what turns
+/// a hot disk into a flat white one; scaling preserves the hue so a 3200 K
+/// disk stays orange all the way to the highlights.
 pub fn tone_map(pixel: Pixel, method: ToneMapping) -> Pixel {
-    match method {
-        ToneMapping::None => reinhard(pixel),
-        ToneMapping::Reinhard => reinhard(pixel),
-        ToneMapping::Aces => aces(pixel),
-        ToneMapping::AgX => agx(pixel),
+    let max_channel = pixel.r.max(pixel.g).max(pixel.b);
+    if !max_channel.is_finite() || max_channel <= 0.0 {
+        return Pixel::BLACK;
     }
+    let mapped = match method {
+        ToneMapping::None => reinhard_scalar(max_channel),
+        ToneMapping::Reinhard => reinhard_scalar(max_channel),
+        ToneMapping::Aces => aces_scalar(max_channel),
+        ToneMapping::AgX => agx_scalar(max_channel),
+    };
+    pixel * (mapped / max_channel)
 }
 
-/// ACES filmic approximation (Stephen Hill's fit).
-///
-/// This is the standard Narkowicz fit, applied per channel in linear light.
-/// Handles HDR input (values well above 1) without clipping.
-fn aces(pixel: Pixel) -> Pixel {
+/// ACES filmic approximation (Stephen Hill's fit) for a single value.
+fn aces_scalar(v: f32) -> f32 {
     let a = 2.51;
     let b = 0.03;
     let c = 2.43;
     let d = 0.59;
     let e = 0.14;
-
-    Pixel::new(
-        (pixel.r * (a * pixel.r + b)) / (pixel.r * (c * pixel.r + d) + e),
-        (pixel.g * (a * pixel.g + b)) / (pixel.g * (c * pixel.g + d) + e),
-        (pixel.b * (a * pixel.b + b)) / (pixel.b * (c * pixel.b + d) + e),
-    )
-    .clamp()
+    (v * (a * v + b)) / (v * (c * v + d) + e)
 }
 
-/// Extended Reinhard: L' = L(1+L/W²)/(1+L).
-fn reinhard(pixel: Pixel) -> Pixel {
+/// Extended Reinhard: L' = L(1+L/W²)/(1+L), with white at 4.
+fn reinhard_scalar(v: f32) -> f32 {
     let white = 4.0;
-    let map = |c: f32| (c * (1.0 + c / (white * white))) / (1.0 + c);
-    Pixel::new(map(pixel.r), map(pixel.g), map(pixel.b)).clamp()
+    (v * (1.0 + v / (white * white))) / (1.0 + v)
 }
 
 /// AgX-style: log-ish curve that holds highlight detail well.
-fn agx(pixel: Pixel) -> Pixel {
-    // Log-lin hybrid: compress highlights before mapping.
-    let map = |c: f32| {
-        let v = c.max(0.0);
-        // Soft shoulder
-        let s = 1.0 / (1.0 + v * v);
-        (v * s + (1.0 - s) * 0.9).clamp(0.0, 1.0)
-    };
-    Pixel::new(map(pixel.r), map(pixel.g), map(pixel.b)).clamp()
+fn agx_scalar(v: f32) -> f32 {
+    let v = v.max(0.0);
+    let s = 1.0 / (1.0 + v * v);
+    (v * s + (1.0 - s) * 0.9).clamp(0.0, 1.0)
 }
 
 /// Apply vignette to a pixel.

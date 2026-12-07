@@ -77,25 +77,40 @@ pub fn disk_emissivity(r: f32, r_in: f32, eps_in: f32, exponent: f32) -> f32 {
 pub fn blackbody_to_rgb(temp_k: f32) -> (f32, f32, f32) {
     let t = (temp_k.clamp(1000.0, 40000.0)) / 100.0;
 
-    let r = if t <= 66.0 {
-        255.0
-    } else {
-        (329.699 * (t - 60.0).powf(-0.133_205)).clamp(0.0, 255.0)
-    };
-    let g = if t <= 66.0 {
-        (99.471 * t.ln() - 161.120).clamp(0.0, 255.0)
-    } else {
-        (288.122 * (t - 60.0).powf(-0.075_515)).clamp(0.0, 255.0)
-    };
-    let b = if t >= 66.0 {
-        255.0
-    } else if t <= 19.0 {
-        0.0
-    } else {
-        (138.518 * (t - 10.0).ln() - 305.045).clamp(0.0, 255.0)
-    };
+    let mut g;
+    let mut b;
 
-    (r / 255.0, g / 255.0, b / 255.0)
+    if t >= 66.0 {
+        // Hot: white-blue, both channels saturate on the blue side.
+        let r = 329.699 * (t - 60.0).powf(-0.133_205);
+        g = 288.122 * (t - 60.0).powf(-0.075_515);
+        b = 255.0;
+        let _ = &mut g;
+        let _ = &mut b;
+        return (
+            r.clamp(0.0, 255.0) / 255.0,
+            g.clamp(0.0, 255.0) / 255.0,
+            b / 255.0,
+        );
+    }
+
+    // Cool. log(t) is shared between green and blue.
+    let lt = t.ln();
+
+    let r = 255.0;
+    g = 99.471 * lt - 161.120;
+
+    if t <= 19.0 {
+        b = 0.0;
+    } else {
+        b = 138.518 * (t - 10.0).ln() - 305.045;
+    }
+
+    (
+        r / 255.0,
+        g.clamp(0.0, 255.0) / 255.0,
+        b.clamp(0.0, 255.0) / 255.0,
+    )
 }
 
 /// Multi-scale spiral density wave across the disk.
