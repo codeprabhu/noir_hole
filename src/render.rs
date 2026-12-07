@@ -8,7 +8,6 @@ use crate::renderer::cpu::disk_shader::DiskShaderParams;
 use crate::renderer::cpu::{
     CpuRenderer, ray_march::RayMarchConfig, ray_march::trace_ray, ray_march::trace_ray_crossings,
 };
-use crate::rng::RngStreams;
 use crate::scene::Scene;
 use image::{ImageBuffer, Rgb};
 use std::time::Instant;
@@ -50,9 +49,6 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
     // Create framebuffer
     let mut framebuffer = FrameBuffer::new(render_config.width, render_config.height);
 
-    // Initialize RNG streams
-    let mut rng_streams = RngStreams::new(config.seed);
-
     // Render frame
     eprintln!(
         "Rendering {}x{}...",
@@ -61,13 +57,7 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
     let camera_frame = camera.frame(render_config.width, render_config.height);
     let render_start = Instant::now();
 
-    renderer.render_frame(
-        &scene,
-        &camera_frame,
-        0.0,
-        &mut rng_streams.master(),
-        &mut framebuffer,
-    );
+    renderer.render_frame(&scene, &camera_frame, 0.0, &mut framebuffer);
 
     let render_time = render_start.elapsed();
     eprintln!("Render time: {:.2?}", render_time);
@@ -231,9 +221,17 @@ fn save_debug_layers(
         parent.join(format!("{}_1_background.png", stem)),
     )?;
 
-    // Layer 2: Black hole shadow only
+    // Layer 2: Black hole shadow only.
+    //
+    // Classified from the geodesic itself, not from the shaded image. Marking
+    // "pixels whose luminance is below epsilon" as shadow silently merges the
+    // shadow with every gap between stars in the background, which makes the
+    // silhouette unmeasurable and hides how much of it the disk covers.
     eprintln!("Rendering debug layer: shadow...");
     let mut shadow_buffer = FrameBuffer::new(width, height);
+    let mut captured = 0u64;
+    let mut escaped = 0u64;
+    let mut hit_disk = 0u64;
     for y in 0..height {
         for x in 0..width {
             let ndc_x = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0)
@@ -242,17 +240,31 @@ fn save_debug_layers(
             let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera_frame.tan_half_fov;
             let ray = camera_frame.generate_ray(ndc_x, ndc_y);
 
-            let pixel = trace_ray(ray, scene, &params, &ray_config, &shader_params, 0.0);
-            // Shadow = black where captured, white where escaped
-            let lum = 0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b;
-            let shadow_pixel = if lum < 0.001 {
-                Pixel::BLACK
-            } else {
-                Pixel::WHITE
+            let fate: usize =
+                crate::renderer::cpu::ray_march::ray_fate(ray, &params, &ray_config).into();
+            match fate {
+                0 => captured += 1,
+                2 => hit_disk += 1,
+                _ => escaped += 1,
+            }
+            let shadow_pixel = match fate {
+                0 => Pixel::BLACK,              // captured: inside the shadow
+                2 => Pixel::new(0.0, 0.6, 0.0), // struck the disk
+                _ => Pixel::WHITE,              // escaped to the background
             };
             shadow_buffer.set(x, y, shadow_pixel);
         }
     }
+    let total = (width * height) as u64;
+    eprintln!(
+        "  ray fate: captured {} ({:.2}%), escaped {} ({:.2}%), disk {} ({:.2}%)",
+        captured,
+        100.0 * captured as f64 / total as f64,
+        escaped,
+        100.0 * escaped as f64 / total as f64,
+        hit_disk,
+        100.0 * hit_disk as f64 / total as f64,
+    );
     save_layer(
         &shadow_buffer,
         parent.join(format!("{}_2_shadow.png", stem)),

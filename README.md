@@ -35,6 +35,11 @@ cargo run --release -- render --output blackhole.png --width 1920 --height 1080
 Controls in the terminal: drag to orbit, wheel or `+`/`-` to zoom, `q` or
 `Esc` to quit.
 
+`--debug-layers` writes one PNG per pipeline stage. The shadow layer classifies
+each ray by its geodesic fate (captured, escaped, struck the disk) rather than
+by pixel darkness, so the silhouette can be measured and its fill ratio checked
+against a circle without the background leaking in.
+
 ## What it models
 
 - **Geodesics.** Null geodesics are integrated in the Schwarzschild orbital
@@ -70,9 +75,11 @@ inspired visualization, not a claim of exact general relativity.
 ## Performance
 
 Ray-parallel on all cores. At 1920x1080 the default (High) quality renders
-in roughly 3.5 s on 16 cores; a 200x60 terminal frame traces in about 10 ms.
-Quality controls integration accuracy (progress bounds per step), not just
-a step ceiling, so the low tier is still correct, just coarser.
+in roughly 1.6 s on 16 cores, and 720p in about 0.7 s. The terminal traces
+exactly one ray per half-block subpixel, so a 100x30 terminal needs only
+2900 rays per frame and runs comfortably at the target frame rate. Quality
+controls integration accuracy (progress bounds per step), not just a step
+ceiling, so the low tier is still correct, just coarser.
 
 ## Building
 

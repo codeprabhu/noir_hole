@@ -12,14 +12,12 @@ use crate::scene::Scene;
 ///
 /// The frame is traced in parallel with rayon by row, which is embarrassingly
 /// parallel because every ray is independent and the procedural generation is
-/// seeded from (x, y, master_seed) rather than from shared RNG state.
 pub struct CpuRenderer {
     config: ray_march::RayMarchConfig,
     shader_params: disk_shader::DiskShaderParams,
     compositing_config: CompositingConfig,
     bloom_config: bloom::BloomConfig,
     frame_count: u32,
-    master_seed: u64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +47,6 @@ impl CpuRenderer {
             compositing_config: CompositingConfig::default(),
             bloom_config: bloom::BloomConfig::default(),
             frame_count: 0,
-            master_seed: 0,
         }
     }
 
@@ -64,12 +61,7 @@ impl CpuRenderer {
             compositing_config: compositing,
             bloom_config: bloom::BloomConfig::default(),
             frame_count: 0,
-            master_seed: 0,
         }
-    }
-
-    pub fn set_master_seed(&mut self, seed: u64) {
-        self.master_seed = seed;
     }
 
     pub fn set_quality(&mut self, quality: &crate::presets::QualityConfig) {
@@ -104,7 +96,6 @@ impl RenderBackend for CpuRenderer {
         scene: &Scene,
         camera: &CameraFrame,
         time: f32,
-        rng: &mut dyn rand::RngCore,
         framebuffer: &mut FrameBuffer,
     ) {
         let params = PhysicsParams::new(
@@ -120,7 +111,6 @@ impl RenderBackend for CpuRenderer {
         let shader_params = self.shader_params;
         let compositing = self.compositing_config;
         let frame = self.frame_count;
-        let _ = rng;
 
         // Trace all rows in parallel. Each row produces its own pixel data,
         // which is then written back at its offset.

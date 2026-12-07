@@ -34,8 +34,8 @@ impl Default for BloomConfig {
         Self {
             enabled: true,
             threshold: 1.0,
-            strength: 0.30,
-            radius: 3,
+            strength: 0.16,
+            radius: 2,
             mip_width: 160,
             mip_height: 90,
         }

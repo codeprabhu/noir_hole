@@ -6,7 +6,6 @@ use crate::camera::Camera;
 use crate::config::Config;
 use crate::error::AppError;
 use crate::renderer::{FrameBuffer, RenderBackend, TerminalBackend};
-use crate::rng::RngStreams;
 use crate::scene::Scene;
 use crossterm::{event, terminal};
 use std::time::{Duration, Instant};
@@ -34,15 +33,11 @@ pub fn run(config: Config) -> Result<(), AppError> {
         _ => Box::new(TerminalBackend::new()?), // Fallback
     };
 
-    // Set master seed on the backend for deterministic rendering
-    backend.set_master_seed(config.seed);
-
     // Setup signal handling
     runtime::setup_signal_handlers();
 
     // Main loop
     let mut input_state = InputState::default();
-    let mut rng_streams = RngStreams::new(config.seed);
     let start_time = Instant::now();
     let frame_duration = Duration::from_millis(1000 / config.target_fps as u64);
 
@@ -75,7 +70,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
         }
 
         // Render dimensions: 2 subpixels per terminal cell
-        let width = term_width as u32 * 2;
+        let width = term_width as u32;
         let height = (term_height.saturating_sub(1) as u32) * 2;
 
         // Create framebuffer
@@ -87,14 +82,7 @@ pub fn run(config: Config) -> Result<(), AppError> {
         // Time for animation
         let time = start_time.elapsed().as_secs_f32();
 
-        // Render frame - use master RNG stream for general rendering
-        backend.render_frame(
-            &scene,
-            &camera_frame,
-            time,
-            rng_streams.master(),
-            &mut framebuffer,
-        );
+        backend.render_frame(&scene, &camera_frame, time, &mut framebuffer);
 
         // Present frame
         backend.present(&framebuffer)?;

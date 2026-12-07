@@ -1,76 +1,19 @@
 use crate::renderer::backend::{FrameBuffer, Pixel};
 use crossterm::style::Color;
 
-/// Half-block characters for 2x2 compositing.
-const HALF_BLOCKS: [char; 16] = [
-    ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
-];
-
-/// Encode a 2x2 pixel block into a half-block character with foreground/background colors.
-pub fn encode_cell(pixels: [Pixel; 4]) -> (char, Color, Color) {
-    // Convert to luminance
-    let luminance = pixels.map(|p| 0.2126 * p.r + 0.7152 * p.g + 0.0722 * p.b);
-
-    // Threshold at average luminance (minimum 0.03)
-    let avg = (luminance[0] + luminance[1] + luminance[2] + luminance[3]) / 4.0;
-    let threshold = avg.max(0.03);
-
-    // Build 4-bit mask
-    let mut mask = 0u8;
-    for (i, &lum) in luminance.iter().enumerate() {
-        if lum >= threshold {
-            mask |= 1 << i;
-        }
-    }
-
-    // Average foreground (lit) and background (unlit) colors
-    let mut fg_r = 0.0f32;
-    let mut fg_g = 0.0f32;
-    let mut fg_b = 0.0f32;
-    let mut bg_r = 0.0f32;
-    let mut bg_g = 0.0f32;
-    let mut bg_b = 0.0f32;
-    let mut fg_count = 0u32;
-    let mut bg_count = 0u32;
-
-    for (i, pixel) in pixels.iter().enumerate() {
-        if mask & (1 << i) != 0 {
-            fg_r += pixel.r;
-            fg_g += pixel.g;
-            fg_b += pixel.b;
-            fg_count += 1;
-        } else {
-            bg_r += pixel.r;
-            bg_g += pixel.g;
-            bg_b += pixel.b;
-            bg_count += 1;
-        }
-    }
-
-    let fg = if fg_count > 0 {
-        Color::Rgb {
-            r: ((fg_r / fg_count as f32) * 255.0) as u8,
-            g: ((fg_g / fg_count as f32) * 255.0) as u8,
-            b: ((fg_b / fg_count as f32) * 255.0) as u8,
-        }
-    } else {
-        Color::Rgb { r: 0, g: 0, b: 0 }
-    };
-
-    let bg = if bg_count > 0 {
-        Color::Rgb {
-            r: ((bg_r / bg_count as f32) * 255.0) as u8,
-            g: ((bg_g / bg_count as f32) * 255.0) as u8,
-            b: ((bg_b / bg_count as f32) * 255.0) as u8,
-        }
-    } else {
-        Color::Rgb { r: 0, g: 0, b: 0 }
-    };
-
-    (HALF_BLOCKS[mask as usize], fg, bg)
-}
-
-/// Draw a framebuffer to terminal using half-block compositing.
+/// Draw a framebuffer using terminal half-blocks at native resolution.
+///
+/// The framebuffer is expected to be exactly `term_width` x `2 * term_height`
+/// columns: one framebuffer column per terminal column, and two framebuffer
+/// rows per terminal row, because a cell's upper and lower half are two
+/// independent subpixels. The previous path rendered at twice that in both
+/// directions and then averaged a 2x2 block down to one cell, which discarded
+/// three quarters of the rays it had traced and is why the terminal image
+/// looked soft.
+///
+/// No thresholding or averaging is applied here. Each half-block's colour is
+/// the colour of the ray that hit it, so the terminal shows exactly the
+/// resolution it is being given.
 pub fn draw_framebuffer<W: std::io::Write>(
     stdout: &mut W,
     framebuffer: &FrameBuffer,
@@ -84,35 +27,43 @@ pub fn draw_framebuffer<W: std::io::Write>(
         style::{Print, ResetColor, SetBackgroundColor, SetForegroundColor},
     };
 
-    let rendered_rows = (framebuffer.height / 2).min(term_height.saturating_sub(1) as u32);
-    let draw_width = (framebuffer.width / 2).min(term_width as u32);
+    let cols = (framebuffer.width as u16).min(term_width);
+    // Two subpixel-rows per terminal row; reserve the last row for status.
+    let subpixel_rows = framebuffer.height as u16;
+    let rows = (subpixel_rows / 2).min(term_height.saturating_sub(1));
 
-    for row in 0..rendered_rows {
-        queue!(stdout, MoveTo(0, row as u16))?;
+    let mut last_fg = Color::Rgb { r: 0, g: 0, b: 0 };
+    let mut last_bg = Color::Rgb { r: 0, g: 0, b: 0 };
 
-        for cell_x in 0..draw_width {
-            let x = cell_x * 2;
-            let y = row * 2;
+    for row in 0..rows {
+        queue!(stdout, MoveTo(0, row))?;
 
-            let samples = [
-                framebuffer.get(x, y),
-                framebuffer.get(x + 1, y),
-                framebuffer.get(x, y + 1),
-                framebuffer.get(x + 1, y + 1),
-            ];
+        for col in 0..cols {
+            // Upper half-block and lower half-block.
+            let top = framebuffer.get(col as u32, (row * 2) as u32);
+            let bottom = framebuffer.get(col as u32, (row * 2 + 1) as u32);
 
-            let (glyph, fg, bg) = encode_cell(samples);
+            let fg = to_color(top);
+            let bg = to_color(bottom);
 
-            queue!(
-                stdout,
-                SetForegroundColor(fg),
-                SetBackgroundColor(bg),
-                Print(glyph)
-            )?;
+            // Only emit colour escapes when they change; a 100x30 frame is
+            // 3000 cells and most of them share a neighbour's colour.
+            if col == 0 || fg != last_fg {
+                queue!(stdout, SetForegroundColor(fg))?;
+                last_fg = fg;
+            }
+            if col == 0 || bg != last_bg {
+                queue!(stdout, SetBackgroundColor(bg))?;
+                last_bg = bg;
+            }
+
+            // ▀ paints the top half in the foreground colour and leaves the
+            // bottom half in the background colour, which is exactly the split
+            // this framebuffer encodes.
+            queue!(stdout, Print('\u{2580}'))?;
         }
     }
 
-    // Status line
     queue!(
         stdout,
         ResetColor,
@@ -121,4 +72,11 @@ pub fn draw_framebuffer<W: std::io::Write>(
     )?;
 
     stdout.flush()
+}
+
+/// Convert a linear-RGB pixel to sRGB for the terminal.
+#[inline]
+fn to_color(pixel: Pixel) -> Color {
+    let [r, g, b] = pixel.to_srgb_u8();
+    Color::Rgb { r, g, b }
 }

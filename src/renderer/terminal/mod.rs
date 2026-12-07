@@ -19,7 +19,6 @@ pub struct TerminalBackend {
     writer: BufWriter<std::io::Stdout>,
     capabilities: TerminalCapabilities,
     frame_count: u32,
-    master_seed: u64,
 }
 
 impl TerminalBackend {
@@ -41,12 +40,7 @@ impl TerminalBackend {
             writer: stdout,
             capabilities: TerminalCapabilities::detect(),
             frame_count: 0,
-            master_seed: 0,
         })
-    }
-
-    pub fn set_master_seed(&mut self, seed: u64) {
-        self.master_seed = seed;
     }
 
     pub fn capabilities(&self) -> &TerminalCapabilities {
@@ -60,20 +54,18 @@ impl RenderBackend for TerminalBackend {
         scene: &Scene,
         camera: &CameraFrame,
         time: f32,
-        _rng: &mut dyn rand::RngCore,
         framebuffer: &mut FrameBuffer,
     ) {
         // The terminal does not reimplement the physics or the shading: it
         // delegates to the shared CPU renderer, which is the same code path
         // used for offline image output. Only the presentation differs.
         let mut cpu = crate::renderer::cpu::CpuRenderer::new();
-        cpu.set_master_seed(self.master_seed);
         cpu.set_quality(&crate::presets::QualityConfig::from_preset(
             crate::config::QualityPreset::Medium,
         ));
         cpu.set_visual_preset(&crate::renderer::cpu::disk_shader::presets::interstellar_preset());
 
-        cpu.render_frame(scene, camera, time, _rng, framebuffer);
+        cpu.render_frame(scene, camera, time, framebuffer);
 
         self.frame_count += 1;
     }

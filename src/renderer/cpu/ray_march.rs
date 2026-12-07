@@ -264,3 +264,38 @@ pub fn hash_direction(dir: Vec3) -> u32 {
     h = h.wrapping_mul(0x846ca68b);
     h ^ (h >> 16)
 }
+
+/// Fate of a traced ray, for diagnostics.
+///
+/// The shaded pixel cannot answer this: a ray that escapes into a dark patch of
+/// starfield and a ray that fell through the horizon both come back black, so
+/// counting "dark pixels" as shadow silently includes the background.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RayFate {
+    Captured,
+    Escaped,
+    Disk,
+}
+
+impl From<RayFate> for usize {
+    fn from(f: RayFate) -> Self {
+        match f {
+            RayFate::Captured => 0,
+            RayFate::Escaped => 1,
+            RayFate::Disk => 2,
+        }
+    }
+}
+
+/// Trace a ray and report only what happened to it, with no shading.
+pub fn ray_fate(ray: Ray, params: &PhysicsParams, config: &RayMarchConfig) -> RayFate {
+    let mut crossings: heapless::Vec<DiskCrossing, 4> = heapless::Vec::new();
+    let result = integrate_geodesic(ray, params, config, &mut crossings);
+    if !crossings.is_empty() {
+        return RayFate::Disk;
+    }
+    match result {
+        GeodesicResult::Captured { .. } => RayFate::Captured,
+        _ => RayFate::Escaped,
+    }
+}

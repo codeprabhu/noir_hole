@@ -66,7 +66,11 @@ pub fn shade_disk(
     );
 
     // --- Emissivity: power law in radius ---
-    let emissivity = crate::physics::disk_emissivity(radius, disk.inner_radius, 1.0, 2.0)
+    //
+    // A steep falloff keeps the disk a thin, bright band. A shallow one spreads
+    // the same light over a wide radial range, which both fattens the disk and
+    // hides the lower half of the circular shadow behind the near side.
+    let emissivity = crate::physics::disk_emissivity(radius, disk.inner_radius, 1.0, 3.2)
         * shader_params.brightness_scale;
 
     // --- Disk velocity at this position ---
@@ -179,11 +183,11 @@ pub mod presets {
     /// restrained plasma structure.
     pub fn interstellar_preset() -> DiskShaderParams {
         DiskShaderParams {
-            inner_temperature_k: 2_400.0,
+            inner_temperature_k: 3_300.0,
             brightness_scale: 1.55,
             redshift_factor: 0.8,
             beaming_factor: 1.15,
-            turbulence_strength: 0.45,
+            turbulence_strength: 0.30,
             spiral_strength: 0.06,
             pattern_speed: 4.2,
             ..Default::default()

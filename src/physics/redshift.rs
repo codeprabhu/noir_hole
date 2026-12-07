@@ -1,8 +1,8 @@
 use crate::math::Vec3;
 use crate::physics::metric::SchwarzschildMetric;
 
-/// Gravitational redshift for a photon emitted at radius `r` and observed
-/// at infinity: E_obs / E_emit = sqrt(1 - 2M/r).
+/// Gravitational redshift for a photon emitted at radius `r` and observed at
+/// infinity: E_obs / E_emit = sqrt(1 - 2M/r).
 pub fn gravitational_redshift(metric: &SchwarzschildMetric, r_emit: f32) -> f32 {
     metric.gravitational_redshift(r_emit)
 }
@@ -70,47 +70,32 @@ pub fn disk_emissivity(r: f32, r_in: f32, eps_in: f32, exponent: f32) -> f32 {
 
 /// Convert a blackbody temperature to RGB.
 ///
-/// Uses the Tanner Helland algorithm, which works in units of 100 K: the
-/// input is divided by 100 and the thresholds are 66 (=6600 K) and 19
-/// (=1900 K). Getting this scaling wrong makes every temperature clamp to
-/// white, which is why it is spelled out here.
+/// Uses the Tanner Helland algorithm, which works in units of 100 K: the input
+/// is divided by 100 and the thresholds are 66 (=6600 K) and 19 (=1900 K).
+/// Getting this scaling wrong makes every temperature clamp to white, which is
+/// why it is spelled out here.
 pub fn blackbody_to_rgb(temp_k: f32) -> (f32, f32, f32) {
     let t = (temp_k.clamp(1000.0, 40000.0)) / 100.0;
 
-    let mut g;
-    let mut b;
-
-    if t >= 66.0 {
-        // Hot: white-blue, both channels saturate on the blue side.
-        let r = 329.699 * (t - 60.0).powf(-0.133_205);
-        g = 288.122 * (t - 60.0).powf(-0.075_515);
-        b = 255.0;
-        let _ = &mut g;
-        let _ = &mut b;
-        return (
-            r.clamp(0.0, 255.0) / 255.0,
-            g.clamp(0.0, 255.0) / 255.0,
-            b / 255.0,
-        );
-    }
-
-    // Cool. log(t) is shared between green and blue.
-    let lt = t.ln();
-
-    let r = 255.0;
-    g = 99.471 * lt - 161.120;
-
-    if t <= 19.0 {
-        b = 0.0;
+    let r = if t <= 66.0 {
+        255.0
     } else {
-        b = 138.518 * (t - 10.0).ln() - 305.045;
-    }
+        (329.699 * (t - 60.0).powf(-0.133_205)).clamp(0.0, 255.0)
+    };
+    let g = if t <= 66.0 {
+        (99.471 * t.ln() - 161.120).clamp(0.0, 255.0)
+    } else {
+        (288.122 * (t - 60.0).powf(-0.075_515)).clamp(0.0, 255.0)
+    };
+    let b = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        (138.518 * (t - 10.0).ln() - 305.045).clamp(0.0, 255.0)
+    };
 
-    (
-        r / 255.0,
-        g.clamp(0.0, 255.0) / 255.0,
-        b.clamp(0.0, 255.0) / 255.0,
-    )
+    (r / 255.0, g / 255.0, b / 255.0)
 }
 
 /// Multi-scale spiral density wave across the disk.
@@ -129,57 +114,12 @@ pub fn spiral_density_wave(
     (phase.cos() + 1.0) * 0.5
 }
 
-/// Deterministic value noise in polar coordinates, used for disk structure.
-///
-/// The coordinate system is polar on purpose: the disk is a flat rotating
-/// sheet, so noise in (radius, azimuth) with a shear term gives the streaked,
-/// spiralling look of plasma. Keying on radius and azimuth rather than on x
-/// and y also means the pattern stays attached to the material — orbiting the
-/// camera carries it around the black hole instead of leaving it painted to
-/// the screen.
-pub fn turbulence_noise(radius: f32, azimuth: f32, octaves: u32) -> f32 {
-    let mut total = 0.0f32;
-    let mut amplitude = 1.0f32;
-    let mut frequency = 1.0f32;
-    let mut norm = 0.0f32;
-
-    for octave in 0..octaves {
-        let r = radius * frequency;
-        let a = azimuth * frequency;
-        let hash = polar_hash(r, a, octave as u64);
-        total += ((hash as f32 / u64::MAX as f32) * 2.0 - 1.0) * amplitude;
-        norm += amplitude;
-        amplitude *= 0.5;
-        frequency *= 2.0;
-    }
-
-    if norm > 0.0 { total / norm } else { 0.0 }
-}
-
-/// Hash a polar cell to a 64-bit value. Quantising both coordinates first
-/// gives a stable per-cell value, so the noise does not shimmer when the
-/// camera moves. Radius cells are wider than azimuth cells so the noise reads
-/// as elongated arcs rather than squares.
-fn polar_hash(r: f32, a: f32, octave: u64) -> u64 {
-    let ri = (r * 3.0).floor() as i64;
-    let ai = (a * 12.0).floor() as i64;
-
-    let mut h = (ri as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        ^ (ai as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
-        ^ octave.wrapping_mul(0x94d0_49bb_1331_11eb);
-    h ^= h >> 30;
-    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    h ^= h >> 27;
-    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
-    h ^ (h >> 31)
-}
-
 /// Radial detail of the plasma, fixed in the material frame.
 ///
-/// A value-noise sum in radius only. Because it does not depend on azimuth
-/// or time it describes *which* parcel of gas this is — the identity of a
-/// swirl — which is what makes the disk look like a coherent rotating sheet
-/// rather than a screen-space texture.
+/// A value-noise sum in radius only. Because it does not depend on azimuth or
+/// time it describes *which* parcel of gas this is — the identity of a swirl —
+/// which is what makes the disk read as a coherent rotating sheet rather than
+/// a screen-space texture.
 pub fn radial_noise(radius: f32, octaves: u32) -> f32 {
     let mut total = 0.0f32;
     let mut amplitude = 1.0f32;
@@ -189,18 +129,17 @@ pub fn radial_noise(radius: f32, octaves: u32) -> f32 {
     for octave in 0..octaves {
         let r = radius * frequency;
         let ri = (r * 4.0).floor() as i64;
-        // Smooth the cell into the next so the detail is continuous rather
-        // than blocky.
         let frac = (r * 4.0 - ri as f32).clamp(0.0, 1.0);
+        // Smoothstep between cells so the detail is continuous rather than
+        // blocky.
         let smooth = frac * frac * (3.0 - 2.0 * frac);
 
         let h0 = radial_hash(ri, octave as u64);
         let h1 = radial_hash(ri + 1, octave as u64);
         let v0 = (h0 as f32 / u64::MAX as f32) * 2.0 - 1.0;
         let v1 = (h1 as f32 / u64::MAX as f32) * 2.0 - 1.0;
-        let value = v0 + (v1 - v0) * smooth;
 
-        total += value * amplitude;
+        total += (v0 + (v1 - v0) * smooth) * amplitude;
         norm += amplitude;
         amplitude *= 0.5;
         frequency *= 2.0;
@@ -221,12 +160,11 @@ fn radial_hash(ri: i64, octave: u64) -> u64 {
 /// Azimuthal plasma structure: smooth waves that translate with the orbital
 /// phase, so the disk visibly spins.
 ///
-/// Two arms dominate. That is the legible count: a two-armed spiral shifts by
-/// a large fraction of its own period for a small phase advance, whereas the
+/// Two arms dominate. That is the legible count: a two-armed spiral shifts by a
+/// large fraction of its own period for a small phase advance, whereas the
 /// five-plus arms this used to carry read as a fine static texture that no
-/// amount of rotation makes obvious. A third arm and a fine lobe sit on top
-/// for detail, and all of them are plain sinusoids, which is what gives clean
-/// translation instead of a quantised crawl.
+/// amount of rotation makes obvious. All of them are plain sinusoids, which is
+/// what gives clean translation instead of a quantised crawl.
 pub fn azimuthal_pattern(azimuth: f32, radius: f32) -> f32 {
     // Two arms close in, three further out, as a differential-rotation disk
     // would wind them.

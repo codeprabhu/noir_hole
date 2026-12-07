@@ -204,7 +204,7 @@ impl Default for CameraConfig {
         Self {
             distance: 24.0,
             yaw: 0.0,
-            pitch: 0.16,
+            pitch: 0.32,
             vertical_fov_deg: 45.0,
         }
     }
@@ -296,8 +296,8 @@ impl PhysicsConfig {
             // The inner edge sits just outside the ISCO (6M) so the shadow is
             // not swallowed by the near side of the disk, and the outer edge
             // far enough out that the disk wraps the frame.
-            disk_inner_radius: 8.0 * mass_m,
-            disk_outer_radius: 20.0 * mass_m,
+            disk_inner_radius: 10.0 * mass_m,
+            disk_outer_radius: 18.0 * mass_m,
             photon_sphere_radius: 3.0 * mass_m,
         })
     }
@@ -345,7 +345,7 @@ impl Default for RenderingConfig {
             max_ray_steps: 512,
             adaptive_steps: true,
             tone_mapping: CompositingToneMapping::Aces,
-            vignette_strength: 0.25,
+            vignette_strength: 0.12,
             film_grain_strength: 0.0,
             bloom_enabled: true,
             bloom_strength: 0.30,

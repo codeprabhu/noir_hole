@@ -117,35 +117,3 @@ pub fn post_process_pixel(
     let vignetted = apply_vignette(mapped, x, y, width, height, vignette_strength);
     *pixel = apply_grain(vignetted, x, y, frame, grain_strength);
 }
-
-/// Full post-processing pipeline over a whole frame buffer.
-pub fn post_process(
-    framebuffer: &mut crate::renderer::backend::FrameBuffer,
-    tone_mapping: ToneMapping,
-    vignette_strength: f32,
-    grain_strength: f32,
-    frame: u32,
-    exposure: f32,
-    _rng: &mut dyn rand::RngCore,
-) {
-    let width = framebuffer.width;
-    let height = framebuffer.height;
-    for y in 0..height {
-        for x in 0..width {
-            let mut pixel = framebuffer.get(x, y);
-            post_process_pixel(
-                &mut pixel,
-                x,
-                y,
-                width,
-                height,
-                exposure,
-                tone_mapping,
-                vignette_strength,
-                grain_strength,
-                frame,
-            );
-            framebuffer.set(x, y, pixel);
-        }
-    }
-}

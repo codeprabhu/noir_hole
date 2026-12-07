@@ -11,5 +11,5 @@ pub use metric::{PhysicsParams, SchwarzschildMetric};
 pub use redshift::{
     azimuthal_pattern, blackbody_to_rgb, disk_emissivity, disk_rotation_velocity, disk_temperature,
     disk_velocity_vector, doppler_factor, gravitational_redshift, radial_noise,
-    spiral_density_wave, turbulence_noise,
+    spiral_density_wave,
 };

@@ -127,7 +127,6 @@ pub trait RenderBackend: Send + Sync {
         scene: &Scene,
         camera: &CameraFrame,
         time: f32,
-        rng: &mut dyn rand::RngCore,
         framebuffer: &mut FrameBuffer,
     );
 
@@ -142,10 +141,4 @@ pub trait RenderBackend: Send + Sync {
 
     /// Backend name for debugging.
     fn name(&self) -> &'static str;
-
-    /// Set the master seed for deterministic rendering.
-    fn set_master_seed(&mut self, seed: u64) {
-        // Default implementation does nothing
-        let _ = seed;
-    }
 }

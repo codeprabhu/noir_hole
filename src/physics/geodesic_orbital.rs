@@ -199,12 +199,36 @@ pub fn integrate_null_geodesic_orbital(
             break;
         }
 
+        // Captured: the RK4 step took the photon through the horizon.
+        //
+        // This must be tested on r_new *before* the clamp below. The clamp
+        // exists to keep r away from zero (and out of the singularity in the
+        // 1/r terms), but it also stops r from ever getting below the horizon,
+        // so an incoming ray instead parks at r = 2M + epsilon, takes
+        // progressively tinier steps there until the step budget runs out, and
+        // reports MaxStepsReached. Every photon inside the critical impact
+        // parameter was being lost that way, which is why the register showed
+        // zero captured rays and the rendered "shadow" was only the dark
+        // region behind the disk's inner edge.
+        if r_new <= horizon {
+            total_steps += 1;
+            return GeodesicResult::Captured {
+                steps: total_steps,
+                final_radius: r_new,
+                total_length: total_length + dlambda,
+                impact_parameter: b,
+            };
+        }
+
         // Safety: if the RK4 stage overshot deep into the forbidden region
         // (below the turning point while incoming), flip anyway.
         if dr_sign < 0.0 && radial_function(r_new, b, m) < -1e-6 {
             dr_sign = 1.0;
         }
 
+        // Keep r strictly outside the horizon so the 1/r and 1/r^2 terms stay
+        // finite during the step that follows. Capture is already detected
+        // above, so this clamp never masks it.
         let r_clamped = r_new.max(horizon + 1e-6);
 
         // World position and direction. One sin/cos pair supplies both the
