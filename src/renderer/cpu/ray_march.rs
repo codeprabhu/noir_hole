@@ -61,72 +61,53 @@ impl From<RayMarchConfig> for GeodesicConfig {
 /// - Crossing 2: Second lensed image (appears below the BH)
 /// - Additional crossings: photon-ring contributions (rays that whipped
 ///   around the photon sphere before escaping)
-#[allow(clippy::too_many_arguments)]
 pub fn trace_ray(
     ray: Ray,
     scene: &Scene,
     params: &PhysicsParams,
     config: &RayMarchConfig,
     shader_params: &crate::renderer::cpu::disk_shader::DiskShaderParams,
-    x: u32,
-    y: u32,
     time: f32,
-    master_seed: u64,
 ) -> Pixel {
     let mut crossings: heapless::Vec<DiskCrossing, 4> = heapless::Vec::new();
     let result = integrate_geodesic(ray, params, config, &mut crossings);
 
-    // Shade each disk crossing and accumulate.
-    //
-    // Higher-order images are individually dimmer (longer path ⇒ more
-    // gravitational redshift, and the specific intensity is diluted), but
-    // near the critical impact parameter the images converge, so the photon
-    // ring appears as a bright annulus just outside the shadow edge.
-    let mut accumulated_color = Pixel::BLACK;
-
-    for crossing in &crossings {
-        let disk_color = crate::renderer::cpu::disk_shader::shade_disk(
-            crossing.radius,
-            crossing.position,
-            &scene.accretion_disk,
-            params,
-            shader_params,
-            time,
-            Some(x),
-            Some(y),
-            crossing.direction, // Photon propagation direction at the crossing
-            master_seed,
-        );
-
-        let weight = if crossing.crossing_index == 0 {
-            1.0
-        } else if crossing.crossing_index == 1 {
-            0.8
-        } else {
-            0.6
-        };
-        accumulated_color += disk_color * weight;
-    }
-
+    // No disk light on this ray. Sample the background along the bent
+    // direction if the ray escaped; if it was captured, the shadow stays
+    // black.
     if crossings.is_empty() {
-        // No disk light on this ray. Sample the background along the bent
-        // direction if the ray escaped; if it was captured, the shadow stays
-        // black.
         return match result {
             GeodesicResult::Captured { .. } => Pixel::BLACK,
             GeodesicResult::Escaped {
                 final_direction, ..
-            } => shade_starfield(final_direction, scene, time, master_seed),
-            _ => shade_starfield(ray.direction, scene, time, master_seed),
+            } => shade_starfield(final_direction, scene, time),
+            _ => shade_starfield(ray.direction, scene, time),
         };
     }
 
+    // The disk is optically thick, so only the first crossing along the ray
+    // contributes: everything behind it is blocked by the disk itself.
+    //
+    // This is what makes the lensed images correct. A ray aimed at the upper
+    // arc passes through the disk's inner hole (no crossing) and strikes the
+    // far side once, so the arc survives. A ray aimed at the lower part of
+    // the shadow strikes the near side first; wrapping around to the far side
+    // afterwards used to add a second, unphysically bright glow on top of the
+    // near disk, which read as the shadow's lower rim showing through the
+    // disk. Taking only the first crossing removes that band and leaves the
+    // near side's own radiance.
+    let near = &crossings[0];
+
     // Keep the frame in HDR; the tone mapper owns the final clamp so the
     // bright inner disk can bloom.
-    Pixel::new(
-        accumulated_color.r.max(0.0),
-        accumulated_color.g.max(0.0),
-        accumulated_color.b.max(0.0),
+    crate::renderer::cpu::disk_shader::shade_disk(
+        near.radius,
+        near.position,
+        &scene.accretion_disk,
+        params,
+        shader_params,
+        time,
+        near.direction,
     )
 }
 
@@ -160,44 +141,120 @@ pub fn trace_ray_crossings(
 
 /// Shade a ray that escaped to the starfield.
 ///
-/// The direction passed in is the **gravitationally bent** direction at
-/// escape, so the background is gravitationally lensed exactly like the
-/// disk. Stars are hashed in world space rather than per pixel, so they are
-/// stable as the camera moves rather than swimming with the frame grid.
-fn shade_starfield(dir: Vec3, scene: &Scene, time: f32, master_seed: u64) -> Pixel {
+/// The direction is the **gravitationally bent** direction at escape, so the
+/// background is lensed exactly like the disk. Stars are keyed on world-space
+/// direction cells, not on pixels, so they stay put as the camera moves.
+///
+/// Real skies are dominated by faint stars with a few bright ones, so the
+/// magnitude distribution is drawn to be steeply weighted toward the faint
+/// end rather than uniform. A small number of stars also get a subtle glow
+/// that the bloom pass picks up, which is what separates a starfield from
+/// field noise.
+fn shade_starfield(dir: Vec3, scene: &Scene, time: f32) -> Pixel {
     let starfield = &scene.starfield;
-
-    // World-space hash of the escaped direction: neighbouring pixels that
-    // see the same part of the sky see the same stars.
-    let cell = hash_direction(dir);
-
-    let mut star_rng = LcgRng::new(
-        ((cell as u64) << 32) ^ starfield.seed.wrapping_mul(0x9e3779b97f4a7c15) ^ master_seed,
-    );
-
-    // Star density: fraction of directions that contain a star.
-    if star_rng.next_f32() > starfield.density.clamp(0.0, 1.0) {
+    let density = starfield.density.clamp(0.0, 1.0);
+    if density <= 0.0 {
         return Pixel::BLACK;
     }
 
-    // Colour temperature from the configured distribution.
+    // Three directions per cell, on a coarse lattice: one anchor star (rare
+    // and bright), a mid-tier star, and a faint star. Layering is what breaks
+    // up the regular grid a single hash produces.
+    let anchor = Vec3::new(
+        dir.x * STAR_GRID.x,
+        dir.y * STAR_GRID.y,
+        dir.z * STAR_GRID.z,
+    );
+    let cell = encode_cell(anchor);
+
+    let salt = starfield.seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+
+    // --- Bright anchor stars: rare, saturated, slightly glowy ---
+    let mut rng = LcgRng::new(cell ^ salt ^ 0x51ed_2701);
+    let anchor_roll = rng.next_f32();
+    if anchor_roll < density * ANCHOR_FRACTION {
+        return star_color(&mut rng, scene, time, true);
+    }
+
+    // --- Mid-tier stars ---
+    let mid = LcgRng::new(cell ^ salt ^ 0xa3b1_9c2f).next_f32();
+    if mid < density * MID_FRACTION {
+        let mut r = LcgRng::new(cell ^ salt ^ 0x7f4a_7c15_51ed);
+        return star_color(&mut r, scene, time, false);
+    }
+
+    // --- Faint background population ---
+    let mut r = LcgRng::new(cell ^ salt ^ 0x2545_f491_4f6c_dd1d);
+    if r.next_f32() < density {
+        return star_color(&mut r, scene, time, false);
+    }
+
+    Pixel::BLACK
+}
+
+/// Resolution of the star lattice in direction units.
+///
+/// The unit sphere scaled by this resolves into roughly 4*pi*GRID^2 cells, so
+/// at 1024 a cell is about 0.01 square degrees: a star spans 2-3 pixels at
+/// 1080p and still persists as the camera moves a fraction of a degree. Much
+/// coarser and stars turn into visible blocks; much finer and each star
+/// survives only a single pixel, so the sky reshuffles when you look away.
+const STAR_GRID: Vec3 = Vec3 {
+    x: 1024.0,
+    y: 1024.0,
+    z: 1024.0,
+};
+/// Fraction of the anchor cell budget spent on the rare bright stars.
+const ANCHOR_FRACTION: f32 = 0.06;
+/// Fraction spent on mid-tier stars.
+const MID_FRACTION: f32 = 0.30;
+
+/// Draw a single star's colour and brightness from a seeded RNG.
+fn star_color(rng: &mut LcgRng, scene: &Scene, time: f32, bright: bool) -> Pixel {
+    let starfield = &scene.starfield;
+
+    // Colour temperature across a wide stellar range: cool red giants
+    // through solar-type to hot blue-white.
     let (temp_min, temp_max) = match starfield.color_distribution {
         crate::scene::ColorDistribution::Blackbody { temp_range_k } => temp_range_k,
-        crate::scene::ColorDistribution::Uniform => (2000.0, 10_000.0),
+        crate::scene::ColorDistribution::Uniform => (2200.0, 12_000.0),
     };
-    let temp = temp_min + star_rng.next_f32() * (temp_max - temp_min);
+    let temp = temp_min + rng.next_f32().powf(2.0) * (temp_max - temp_min);
     let (r, g, b) = crate::physics::blackbody_to_rgb(temp);
 
-    // Apparent magnitude via Pogson's formula, offset by the range's minimum
-    // so the configured range behaves like a magnitude range.
-    let mag = starfield.magnitude_range.0
-        + star_rng.next_f32() * (starfield.magnitude_range.1 - starfield.magnitude_range.0);
-    let flux = 10.0_f32.powf(-(mag - starfield.magnitude_range.0) * 0.4);
+    // Magnitude: steeply weighted to faint. Squaring the draw and cubing the
+    // flux gives a sky dominated by dim stars with a handful of bright ones,
+    // which is what a real distribution looks like.
+    let (mag_min, mag_max) = starfield.magnitude_range;
+    let t = rng.next_f32().powi(2);
+    let mag = mag_min + t * (mag_max - mag_min);
+    let mut flux = 10.0_f32.powf(-(mag - mag_min) * 0.9);
+
+    // Bright anchor stars punch above their magnitude so they read as clearly
+    // brighter rather than just differently coloured.
+    if bright {
+        flux *= 4.0;
+    }
 
     // Slow, low-amplitude scintillation, deterministic per star.
-    let twinkle = (time * 1.5 + star_rng.next_f32() * std::f32::consts::TAU).sin() * 0.08 + 1.0;
+    let twinkle = (time * 1.4 + rng.next_f32() * std::f32::consts::TAU).sin() * 0.10 + 1.0;
 
     Pixel::new(r, g, b) * (flux * twinkle)
+}
+
+/// Quantise a direction onto the star lattice and hash the integer cell.
+fn encode_cell(p: Vec3) -> u64 {
+    let x = p.x.floor() as i64;
+    let y = p.y.floor() as i64;
+    let z = p.z.floor() as i64;
+    let mut h = (x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (y as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9)
+        ^ (z as u64).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^= h >> 30;
+    h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h ^= h >> 27;
+    h = h.wrapping_mul(0x94d0_49bb_1331_11eb);
+    h ^ (h >> 31)
 }
 
 /// Simple hash of direction for reproducible star generation.

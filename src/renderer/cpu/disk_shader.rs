@@ -6,56 +6,46 @@ use crate::scene::AccretionDisk;
 /// Parameters controlling disk shading.
 #[derive(Clone, Copy, Debug)]
 pub struct DiskShaderParams {
-    pub temperature_profile: TemperatureProfile,
-    pub emissivity_profile: EmissivityProfile,
-    /// Peak blackbody temperature at the inner edge, in Kelvin. The disk
-    /// runs from near-white gold here down to deep orange at the outer edge.
+    /// Peak blackbody temperature at the inner edge, in kelvin. The disk runs
+    /// from near-white gold here down to deep orange at the outer edge.
     pub inner_temperature_k: f32,
-    /// Overall emissivity scale (the "brightness" of the disk). Values above
-    /// 1 deliberately push the inner disk toward tone-mapping bloom.
+    /// Overall emissivity scale, i.e. how bright the disk is. Values above 1
+    /// deliberately push the inner disk toward tone-mapping bloom.
     pub brightness_scale: f32,
-    pub doppler_factor: f32, // Multiplier for Doppler effect (1.0 = physical)
-    pub redshift_factor: f32, // Multiplier for gravitational redshift (1.0 = physical)
-    pub beaming_factor: f32, // Multiplier for relativistic beaming (1.0 = physical)
-    pub turbulence_strength: f32, // Amplitude of time-dependent turbulence
-    pub spiral_strength: f32, // Amplitude of spiral density waves
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TemperatureProfile {
-    ShakuraSunyaev, // Full T(r) with inner boundary
-    PowerLaw { exponent: f32 },
-    Isothermal { temp_k: f32 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum EmissivityProfile {
-    PowerLaw { exponent: f32 },
-    Constant,
+    /// Multiplier on the Doppler energy shift (1.0 = physical).
+    pub doppler_factor: f32,
+    /// Multiplier on the gravitational redshift (1.0 = physical).
+    pub redshift_factor: f32,
+    /// Multiplier on relativistic beaming (1.0 = physical).
+    pub beaming_factor: f32,
+    /// Amplitude of the plasma turbulence.
+    pub turbulence_strength: f32,
+    /// Amplitude of the spiral density wave.
+    pub spiral_strength: f32,
+    /// Orbital pattern speed (radians per second) for the plasma structure.
+    pub pattern_speed: f32,
 }
 
 impl Default for DiskShaderParams {
     fn default() -> Self {
         Self {
-            temperature_profile: TemperatureProfile::ShakuraSunyaev,
-            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
-            inner_temperature_k: 4_800.0,
+            inner_temperature_k: 3_600.0,
             brightness_scale: 2.5,
             doppler_factor: 1.0,
             redshift_factor: 1.0,
             beaming_factor: 1.0,
             turbulence_strength: 0.1,
             spiral_strength: 0.05,
+            pattern_speed: 0.35,
         }
     }
 }
 
 /// Shade a point on the accretion disk with full relativistic effects.
 ///
-/// Uses deterministic per-pixel RNG for turbulence when x, y are provided.
-/// Requires actual photon direction at the disk crossing for correct Doppler/beaming.
-/// master_seed is used to vary the turbulence pattern across different renders.
-#[allow(clippy::too_many_arguments)]
+/// Everything is a function of the world-space position and the photon
+/// direction at the crossing, so no per-pixel or per-frame RNG is needed and
+/// the result is reproducible from the position alone.
 pub fn shade_disk(
     radius: f32,
     position: Vec3,
@@ -63,121 +53,80 @@ pub fn shade_disk(
     params: &PhysicsParams,
     shader_params: &DiskShaderParams,
     time: f32,
-    x: Option<u32>,
-    y: Option<u32>,
-    photon_dir: Vec3, // Actual ray direction at disk crossing
-    master_seed: u64, // Seed for turbulence variation
+    photon_dir: Vec3, // Photon propagation direction at the crossing
 ) -> Pixel {
     let metric = &params.metric;
 
-    // --- Temperature profile ---
-    let t_in = shader_params.inner_temperature_k;
-    let temp = match shader_params.temperature_profile {
-        TemperatureProfile::ShakuraSunyaev => {
-            // Full Shakura-Sunyaev with inner boundary condition
-            crate::physics::disk_temperature(radius, disk.inner_radius, t_in)
-        }
-        TemperatureProfile::PowerLaw { exponent } => {
-            disk_temperature_power_law(radius, disk.inner_radius, t_in, exponent)
-        }
-        TemperatureProfile::Isothermal { temp_k } => temp_k,
-    };
+    // --- Temperature profile: Shakura-Sunyaev with the zero-torque
+    //     inner boundary condition ---
+    let temp = crate::physics::disk_temperature(
+        radius,
+        disk.inner_radius,
+        shader_params.inner_temperature_k,
+    );
 
-    // --- Emissivity profile ---
-    let emissivity = match shader_params.emissivity_profile {
-        EmissivityProfile::PowerLaw { exponent } => {
-            disk_emissivity_power_law(radius, disk.inner_radius, 1.0, exponent)
-        }
-        EmissivityProfile::Constant => 1.0,
-    } * shader_params.brightness_scale;
+    // --- Emissivity: power law in radius ---
+    let emissivity = crate::physics::disk_emissivity(radius, disk.inner_radius, 1.0, 2.0)
+        * shader_params.brightness_scale;
 
     // --- Disk velocity at this position ---
     let velocity = crate::physics::disk_velocity_vector(metric, position);
 
     // --- Relativistic intensity transformation ---
-    // I_obs = I_emit * g_grav * g_Doppler^4
-    // where g_Doppler = 1 / (γ * (1 + v·n))
-
-    // Gravitational redshift factor (energy shift)
+    // Gravitational redshift factor (energy shift).
     let g_grav = crate::physics::gravitational_redshift(metric, radius);
-
-    // Doppler factor for energy shift
+    // Doppler factor for energy shift.
     let g_doppler = crate::physics::doppler_factor(velocity, photon_dir);
-
-    // Relativistic beaming: intensity scales as g_Doppler^4 so the
-    // approaching side of the disk is dramatically brighter than the
-    // receding side.
+    // Relativistic beaming: intensity scales as g_Doppler^4, so the
+    // approaching side of the disk is dramatically brighter than the receding
+    // side.
     let beaming = g_doppler.powi(4);
 
-    // Apply redshift/beaming multipliers for artistic control
+    // Artistic gains on the physical factors.
     let g_grav_adj = 1.0 + (g_grav - 1.0) * shader_params.redshift_factor;
     let beaming_adj = 1.0 + (beaming - 1.0) * shader_params.beaming_factor;
 
-    // --- Doppler shifts temperature for color and intensity ---
-    // The observed temperature shifts by g_Doppler (blueshift on the
-    // approaching side, redshift on the receding side), and the intensity is
-    // boosted by g_Doppler^4.
-    let temp_observed = temp * g_doppler;
-    let (r_d, g_d, b_d) = crate::physics::blackbody_to_rgb(temp_observed.clamp(1000.0, 40000.0));
-    let mut color = Pixel::new(r_d, g_d, b_d) * emissivity * (g_grav_adj * beaming_adj);
+    // --- Doppler shifts temperature for colour ---
+    // The observed temperature shifts by g_Doppler: blueshift on the
+    // approaching side, redshift on the receding side.
+    let temp_observed = (temp * g_doppler).clamp(1000.0, 40000.0);
+    let (r, g, b) = crate::physics::blackbody_to_rgb(temp_observed);
+    let mut color = Pixel::new(r, g, b) * emissivity * (g_grav_adj * beaming_adj);
 
-    // --- Multi-scale turbulence ---
+    // --- Multi-scale plasma turbulence ---
+    //
+    // Anchored in world space, on the disk's own (radius, azimuth) grid, and
+    // advected azimuthally so the pattern orbits. Keying it on the pixel
+    // instead would glue the pattern to the frame, which is why orbiting the
+    // camera used to look like nothing moved: the turbulence was rotating
+    // with the viewer rather than with the disk.
     if shader_params.turbulence_strength > 0.0 {
-        let turb = if let (Some(x), Some(y)) = (x, y) {
-            // Deterministic per-pixel turbulence with multiple octaves
-            // Include master_seed to vary turbulence pattern across renders
-            let mut turb_rng =
-                crate::rng::LcgRng::new(((x as u64) << 32) | (y as u64) ^ master_seed);
+        // Azimuth in the disk plane, offset by the orbital phase at this
+        // radius so the whole pattern sweeps around the black hole. Inner
+        // material orbits faster, which stretches the turbulence into arcs.
+        let azimuth = position.z.atan2(position.x);
+        let orbital_phase = time * shader_params.pattern_speed * (6.0 / radius).sqrt();
+        let az = azimuth + orbital_phase;
 
-            // 4 octaves of turbulence
-            let mut turb_total = 0.0;
-            let mut amplitude = 1.0;
-            let mut _frequency = 1.0;
+        let turb = crate::physics::turbulence_noise(radius, az, 4) * 0.5 + 0.5;
+        let shear = (radius * 6.0 - orbital_phase * 3.0).sin() * 0.5 + 0.5;
+        let combined = turb * 0.75 + shear * 0.25;
 
-            for _ in 0..4 {
-                let nx = turb_rng.next_f32() * 2.0 - 1.0;
-                let ny = turb_rng.next_f32() * 2.0 - 1.0;
-                let noise = (nx + ny) * 0.5;
-
-                turb_total += noise * amplitude;
-                amplitude *= 0.5;
-                _frequency *= 2.0;
-            }
-
-            // Time evolution
-            (time * 0.5 + turb_total).sin().abs()
-        } else {
-            // Fallback: simple time-varying turbulence
-            let mut turb_rng = crate::rng::LcgRng::new((radius * 1e6) as u64 ^ master_seed);
-            let noise = turb_rng.next_f32();
-            ((radius * 8.0 - time * 2.0 + noise * 1000.0).sin() + 1.0) * 0.5
-        };
-
-        let turbulence = 1.0 + turb * shader_params.turbulence_strength;
-        color = color * turbulence;
+        color = color * (1.0 + combined * shader_params.turbulence_strength);
     }
 
-    // --- Spiral density waves ---
+    // --- Spiral density wave ---
     if shader_params.spiral_strength > 0.0 {
-        // Compute cylindrical coordinates
-        let phi = position.z.atan2(position.x); // atan2(z, x) for X-Z plane
+        let phi = position.z.atan2(position.x);
         let spiral = crate::physics::spiral_density_wave(
-            radius, phi, time, 2,   // 2-armed spiral
-            0.3, // pitch angle ~17 degrees
-            0.5, // pattern speed
+            radius,
+            phi,
+            time,
+            2,
+            0.3,
+            shader_params.pattern_speed,
         );
-
-        let spiral_mod = 1.0 + (spiral - 0.5) * shader_params.spiral_strength;
-        color = color * spiral_mod;
-    }
-
-    // --- Radial turbulence modulation ---
-    // Add small-scale radial variations
-    if shader_params.turbulence_strength > 0.0 && x.is_some() {
-        let mut rng = crate::rng::LcgRng::new((radius * 1e4) as u64 ^ (time as u64) << 16);
-        let radial_noise = rng.next_f32() - 0.5;
-        let radial_mod = 1.0 + radial_noise * shader_params.turbulence_strength * 0.2;
-        color = color * radial_mod;
+        color = color * (1.0 + (spiral - 0.5) * shader_params.spiral_strength);
     }
 
     // Return HDR. The final clamp happens in the tone mapper, which needs
@@ -201,23 +150,13 @@ pub fn shade_disk(
     )
 }
 
-/// Power-law temperature profile: T(r) = T_in * (r_in/r)^exponent
-fn disk_temperature_power_law(r: f32, r_in: f32, t_in: f32, exponent: f32) -> f32 {
-    if r <= r_in {
-        return t_in;
-    }
-    t_in * (r_in / r).powf(-exponent)
-}
-
-/// Power-law emissivity profile: ε(r) = ε_in * (r_in/r)^exponent
-fn disk_emissivity_power_law(r: f32, r_in: f32, eps_in: f32, exponent: f32) -> f32 {
-    if r <= r_in {
-        return eps_in;
-    }
-    eps_in * (r_in / r).powf(-exponent)
-}
-
 /// Preset configurations for different visual styles.
+///
+/// The presets differ mainly in how far the physical model is pushed toward
+/// the cinematic look versus a neutral, interpretable rendering. All of them
+/// share the same physics (Shakura-Sunyaev temperature, Keplerian rotation,
+/// gravitational redshift and relativistic beaming); only the artistic gains
+/// differ.
 pub mod presets {
     use super::*;
 
@@ -231,15 +170,14 @@ pub mod presets {
     /// restrained plasma structure.
     pub fn interstellar_preset() -> DiskShaderParams {
         DiskShaderParams {
-            temperature_profile: TemperatureProfile::ShakuraSunyaev,
-            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
-            inner_temperature_k: 4_900.0,
+            inner_temperature_k: 3_700.0,
             brightness_scale: 3.0,
-            doppler_factor: 1.0,
             redshift_factor: 0.8,
             beaming_factor: 1.15,
             turbulence_strength: 0.12,
             spiral_strength: 0.06,
+            pattern_speed: 0.45,
+            ..Default::default()
         }
     }
 
@@ -247,30 +185,22 @@ pub mod presets {
     /// physics rather than for looking at.
     pub fn scientific_preset() -> DiskShaderParams {
         DiskShaderParams {
-            temperature_profile: TemperatureProfile::ShakuraSunyaev,
-            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
-            inner_temperature_k: 4_800.0,
+            inner_temperature_k: 3_600.0,
             brightness_scale: 2.0,
-            doppler_factor: 1.0,
-            redshift_factor: 1.0,
-            beaming_factor: 1.0,
-            turbulence_strength: 0.0,
-            spiral_strength: 0.0,
+            ..Default::default()
         }
     }
 
-    /// Punchier beaming and flatter falloff: maximum left/right asymmetry.
+    /// Punchier beaming and a flatter falloff: maximum left/right asymmetry.
     pub fn high_contrast_preset() -> DiskShaderParams {
         DiskShaderParams {
-            temperature_profile: TemperatureProfile::ShakuraSunyaev,
-            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -1.5 },
-            inner_temperature_k: 5_200.0,
+            inner_temperature_k: 4_000.0,
             brightness_scale: 4.0,
-            doppler_factor: 1.0,
-            redshift_factor: 1.0,
             beaming_factor: 1.5,
             turbulence_strength: 0.0,
             spiral_strength: 0.0,
+            pattern_speed: 0.45,
+            ..Default::default()
         }
     }
 }

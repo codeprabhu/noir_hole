@@ -197,13 +197,14 @@ pub struct CameraConfig {
 impl Default for CameraConfig {
     /// The default view is the one the renderer is tuned for: far enough
     /// outside the disk (outer radius 20M) to see it whole, inclined about
-    /// 11 degrees so the lensed rear side is visible, and with a narrow
-    /// enough field of view that the shadow is the clear focal point.
+    /// 9 degrees so the lensed rear side is visible without the near side
+    /// swallowing the lower shadow, and with a narrow enough field of view
+    /// that the shadow is the clear focal point.
     fn default() -> Self {
         Self {
             distance: 24.0,
             yaw: 0.0,
-            pitch: 0.20,
+            pitch: 0.16,
             vertical_fov_deg: 45.0,
         }
     }
@@ -292,7 +293,10 @@ impl PhysicsConfig {
             mass_m,
             horizon_radius: 2.0 * mass_m,
             isco_radius: 6.0 * mass_m,
-            disk_inner_radius: 6.0 * mass_m,
+            // The inner edge sits just outside the ISCO (6M) so the shadow is
+            // not swallowed by the near side of the disk, and the outer edge
+            // far enough out that the disk wraps the frame.
+            disk_inner_radius: 8.0 * mass_m,
             disk_outer_radius: 20.0 * mass_m,
             photon_sphere_radius: 3.0 * mass_m,
         })

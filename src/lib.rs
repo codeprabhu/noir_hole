@@ -16,5 +16,5 @@ pub use config::{Config, GraphicsBackend, QualityPreset, RenderConfig, VisualPre
 pub use error::{AppError, ConfigError, RenderError, SceneError, TerminalError};
 pub use render::render_to_png;
 pub use renderer::{CpuRenderer, FrameBuffer, Pixel, RenderBackend, TerminalBackend};
-pub use rng::{LcgRng, RngStreams, hash_direction};
+pub use rng::{LcgRng, RngStreams};
 pub use scene::Scene;

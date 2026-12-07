@@ -2,7 +2,6 @@ pub mod bloom;
 pub mod compositing;
 pub mod disk_shader;
 pub mod ray_march;
-pub mod starfield;
 
 use crate::camera::CameraFrame;
 use crate::physics::PhysicsParams;
@@ -120,7 +119,6 @@ impl RenderBackend for CpuRenderer {
         let config = self.config;
         let shader_params = self.shader_params;
         let compositing = self.compositing_config;
-        let master_seed = self.master_seed;
         let frame = self.frame_count;
         let _ = rng;
 
@@ -142,17 +140,8 @@ impl RenderBackend for CpuRenderer {
 
                     // Trace in HDR. Tone mapping happens after bloom, so
                     // the glow has values above 1.0 to work with.
-                    let pixel = ray_march::trace_ray(
-                        ray,
-                        scene,
-                        &params,
-                        &config,
-                        &shader_params,
-                        x,
-                        y,
-                        time,
-                        master_seed,
-                    );
+                    let pixel =
+                        ray_march::trace_ray(ray, scene, &params, &config, &shader_params, time);
                     row.push(pixel);
                 }
                 row

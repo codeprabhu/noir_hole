@@ -4,7 +4,7 @@ use crate::error::RenderError;
 use crate::math::Vec3;
 use crate::physics::PhysicsParams;
 use crate::renderer::backend::{FrameBuffer, Pixel, RenderBackend};
-use crate::renderer::cpu::disk_shader::{DiskShaderParams, EmissivityProfile, TemperatureProfile};
+use crate::renderer::cpu::disk_shader::DiskShaderParams;
 use crate::renderer::cpu::{
     CpuRenderer, ray_march::RayMarchConfig, ray_march::trace_ray, ray_march::trace_ray_crossings,
 };
@@ -67,7 +67,7 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
         &scene,
         &camera_frame,
         0.0,
-        &mut rng_streams.master_stream(),
+        &mut rng_streams.master(),
         &mut framebuffer,
     );
 
@@ -197,15 +197,14 @@ fn save_debug_layers(
     // Debug layers are diagnostics: clean physical parameters, no turbulence
     // or spiral structure, so the geodesics are what you are looking at.
     let shader_params = DiskShaderParams {
-        temperature_profile: TemperatureProfile::ShakuraSunyaev,
-        emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
-        inner_temperature_k: 4_800.0,
+        inner_temperature_k: 3_600.0,
         brightness_scale: 2.0,
         doppler_factor: 1.0,
         redshift_factor: 1.0,
         beaming_factor: 1.0,
         turbulence_strength: 0.0,
         spiral_strength: 0.0,
+        pattern_speed: 0.0,
     };
 
     let stem = base_output
@@ -245,17 +244,7 @@ fn save_debug_layers(
             let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera_frame.tan_half_fov;
             let ray = camera_frame.generate_ray(ndc_x, ndc_y);
 
-            let pixel = trace_ray(
-                ray,
-                scene,
-                &params,
-                &ray_config,
-                &shader_params,
-                x,
-                y,
-                0.0,
-                master_seed,
-            );
+            let pixel = trace_ray(ray, scene, &params, &ray_config, &shader_params, 0.0);
             // Shadow = black where captured, white where escaped
             let lum = 0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b;
             let shadow_pixel = if lum < 0.001 {
@@ -282,7 +271,7 @@ fn save_debug_layers(
             let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera_frame.tan_half_fov;
             let ray = camera_frame.generate_ray(ndc_x, ndc_y);
 
-            let pixel = render_disk_only(ray, scene, &params, &ray_config, x, y, master_seed);
+            let pixel = render_disk_only(ray, scene, &params, &ray_config);
             disk_buffer.set(x, y, pixel);
         }
     }
@@ -317,17 +306,7 @@ fn save_debug_layers(
             let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera_frame.tan_half_fov;
             let ray = camera_frame.generate_ray(ndc_x, ndc_y);
 
-            let pixel = trace_ray(
-                ray,
-                scene,
-                &params,
-                &ray_config,
-                &shader_params,
-                x,
-                y,
-                0.0,
-                master_seed,
-            );
+            let pixel = trace_ray(ray, scene, &params, &ray_config, &shader_params, 0.0);
             shade_buffer.set(x, y, pixel);
         }
     }
@@ -493,13 +472,8 @@ fn render_disk_only(
     scene: &Scene,
     params: &PhysicsParams,
     _config: &RayMarchConfig,
-    x: u32,
-    y: u32,
-    master_seed: u64,
 ) -> Pixel {
-    use crate::renderer::cpu::disk_shader::{
-        DiskShaderParams, EmissivityProfile, TemperatureProfile, shade_disk,
-    };
+    use crate::renderer::cpu::disk_shader::{DiskShaderParams, shade_disk};
 
     // Simple ray-disk intersection (no GR)
     let origin = ray.origin;
@@ -524,15 +498,14 @@ fn render_disk_only(
 
     // Use disk shader
     let shader_params = DiskShaderParams {
-        temperature_profile: TemperatureProfile::ShakuraSunyaev,
-        emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
-        inner_temperature_k: 4_800.0,
+        inner_temperature_k: 3_600.0,
         brightness_scale: 2.0,
         doppler_factor: 1.0,
         redshift_factor: 1.0,
         beaming_factor: 1.0,
         turbulence_strength: 0.0,
         spiral_strength: 0.0,
+        pattern_speed: 0.0,
     };
 
     // For direct-view disk (no lensing), photon direction is -Y (from disk toward camera)
@@ -545,10 +518,7 @@ fn render_disk_only(
         params,
         &shader_params,
         0.0,
-        Some(x),
-        Some(y),
         photon_dir,
-        master_seed,
     )
 }
 
