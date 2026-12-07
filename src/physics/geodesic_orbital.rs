@@ -271,15 +271,18 @@ pub fn integrate_null_geodesic_orbital(
 
         let r_clamped = r_new.max(horizon + 1e-6);
 
-        // World-space position and direction at the new point
-        let world_pos = plane.world_position(r_clamped, phi_new);
-        let e_r = plane.world_radial(phi_new);
-        let e_phi = plane.world_tangential(phi_new);
+        // World-space position and direction at the new point. One sin/cos
+        // pair supplies both the radial and the tangential basis, instead of
+        // calling sin_cos twice (as world_position/world_radial would).
+        let (sin_phi, cos_phi) = phi_new.sin_cos();
+        let br = plane.e1 * (r_clamped * cos_phi);
+        let bt = plane.e2 * (r_clamped * sin_phi);
+        let world_pos = br + bt;
 
         let dr_new = dr_sign * radial_function(r_clamped, b, m).max(0.0).sqrt();
         let dphi_new = plane.dphi_sign * b / (r_clamped * r_clamped);
-        // Tangent vector in world space (unnormalized): dr/dλ ê_r + r dφ/dλ ê_φ
-        let tangent = e_r * dr_new + e_phi * (r_clamped * dphi_new);
+        // Tangent in world space (unnormalized): dr/dλ ê_r + r dφ/dλ ê_φ
+        let tangent = br * (dr_new / r_clamped.max(1e-9)) + bt * (dphi_new / r_clamped.max(1e-9));
         let ray_dir_world = if tangent.length_squared() > 1e-12 {
             tangent.normalized()
         } else {
@@ -312,9 +315,9 @@ pub fn integrate_null_geodesic_orbital(
             }
         }
 
-        // Regular step callback (start-of-step state)
+        // Regular step callback (state at the start of this step).
         let step_info = GeodesicStep {
-            position: plane.world_position(r, phi),
+            position: prev_world,
             direction: prev_dir_world,
             step_size: dlambda,
             radius: r,
