@@ -16,3 +16,4 @@
 # Local AUR/package artifacts
 *.pkg.tar.zst
 *.pkg.tar.xz
+*.png

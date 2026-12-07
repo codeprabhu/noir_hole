@@ -1,31 +1,21 @@
-use crate::math::Vec3;
-use crate::renderer::Ray;
+use crate::config::CameraConfig;
+use crate::math::{Ray, Vec3};
 
+#[derive(Debug, Clone)]
 pub struct Camera {
+    pub distance: f32,
     pub yaw: f32,
     pub pitch: f32,
-    pub distance: f32,
-    pub vertical_fov: f32,
-}
-
-pub struct CameraFrame {
-    origin: Vec3,
-    forward: Vec3,
-    right: Vec3,
-    up: Vec3,
-    aspect: f32,
-    inv_width: f32,
-    inv_height: f32,
-    scale: f32,
+    pub vertical_fov: f32, // radians
 }
 
 impl Camera {
-    pub fn new() -> Self {
+    pub fn new(config: &CameraConfig) -> Self {
         Self {
-            yaw: 0.0,
-            pitch: 0.25,
-            distance: 10.0,
-            vertical_fov: 60.0_f32.to_radians(),
+            distance: config.distance.clamp(4.0, 24.0),
+            yaw: config.yaw,
+            pitch: config.pitch.clamp(-1.45, 1.45),
+            vertical_fov: config.vertical_fov_deg.to_radians(),
         }
     }
 
@@ -38,31 +28,19 @@ impl Camera {
         )
     }
 
-    #[allow(dead_code)]
-    pub fn generate_ray(&self, px: usize, py: usize, width: usize, height: usize) -> Ray {
-        self.frame(width, height)
-            .generate_ray_at(px as f32 + 0.5, py as f32 + 0.5)
-    }
-
-    #[allow(dead_code)]
-    pub fn generate_ray_at(&self, px: f32, py: f32, width: usize, height: usize) -> Ray {
-        self.frame(width, height).generate_ray_at(px, py)
-    }
-
-    pub fn frame(&self, width: usize, height: usize) -> CameraFrame {
+    pub fn frame(&self, width: u32, height: u32) -> CameraFrame {
         let origin = self.position();
-        let forward = (Vec3::default() - origin).normalized();
-        let right = forward.cross(Vec3::new(0.0, 1.0, 0.0)).normalized();
+        let forward = (Vec3::ZERO - origin).normalized();
+        let right = forward.cross(Vec3::Y).normalized();
         let up = right.cross(forward).normalized();
+
         CameraFrame {
             origin,
             forward,
             right,
             up,
             aspect: width as f32 / height as f32,
-            inv_width: 1.0 / width as f32,
-            inv_height: 1.0 / height as f32,
-            scale: (self.vertical_fov * 0.5).tan(),
+            tan_half_fov: (self.vertical_fov * 0.5).tan(),
         }
     }
 
@@ -76,13 +54,19 @@ impl Camera {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct CameraFrame {
+    pub origin: Vec3,
+    pub forward: Vec3,
+    pub right: Vec3,
+    pub up: Vec3,
+    pub aspect: f32,
+    pub tan_half_fov: f32,
+}
+
 impl CameraFrame {
-    pub fn generate_ray_at(&self, px: f32, py: f32) -> Ray {
-        let screen_x = (2.0 * px * self.inv_width - 1.0) * self.aspect * self.scale;
-        let screen_y = (1.0 - 2.0 * py * self.inv_height) * self.scale;
-        Ray::new(
-            self.origin,
-            (self.forward + self.right * screen_x + self.up * screen_y).normalized(),
-        )
+    pub fn generate_ray(&self, ndc_x: f32, ndc_y: f32) -> Ray {
+        let dir = (self.forward + self.right * ndc_x + self.up * ndc_y).normalized();
+        Ray::new(self.origin, dir)
     }
 }
