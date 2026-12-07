@@ -8,6 +8,12 @@ use crate::scene::AccretionDisk;
 pub struct DiskShaderParams {
     pub temperature_profile: TemperatureProfile,
     pub emissivity_profile: EmissivityProfile,
+    /// Peak blackbody temperature at the inner edge, in Kelvin. The disk
+    /// runs from near-white gold here down to deep orange at the outer edge.
+    pub inner_temperature_k: f32,
+    /// Overall emissivity scale (the "brightness" of the disk). Values above
+    /// 1 deliberately push the inner disk toward tone-mapping bloom.
+    pub brightness_scale: f32,
     pub doppler_factor: f32, // Multiplier for Doppler effect (1.0 = physical)
     pub redshift_factor: f32, // Multiplier for gravitational redshift (1.0 = physical)
     pub beaming_factor: f32, // Multiplier for relativistic beaming (1.0 = physical)
@@ -33,6 +39,8 @@ impl Default for DiskShaderParams {
         Self {
             temperature_profile: TemperatureProfile::ShakuraSunyaev,
             emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
+            inner_temperature_k: 4_800.0,
+            brightness_scale: 2.5,
             doppler_factor: 1.0,
             redshift_factor: 1.0,
             beaming_factor: 1.0,
@@ -63,13 +71,14 @@ pub fn shade_disk(
     let metric = &params.metric;
 
     // --- Temperature profile ---
+    let t_in = shader_params.inner_temperature_k;
     let temp = match shader_params.temperature_profile {
         TemperatureProfile::ShakuraSunyaev => {
             // Full Shakura-Sunyaev with inner boundary condition
-            crate::physics::disk_temperature(radius, disk.inner_radius, 8000.0)
+            crate::physics::disk_temperature(radius, disk.inner_radius, t_in)
         }
         TemperatureProfile::PowerLaw { exponent } => {
-            disk_temperature_power_law(radius, disk.inner_radius, 8000.0, exponent)
+            disk_temperature_power_law(radius, disk.inner_radius, t_in, exponent)
         }
         TemperatureProfile::Isothermal { temp_k } => temp_k,
     };
@@ -80,10 +89,7 @@ pub fn shade_disk(
             disk_emissivity_power_law(radius, disk.inner_radius, 1.0, exponent)
         }
         EmissivityProfile::Constant => 1.0,
-    };
-
-    // --- Base blackbody color ---
-    let (_r_base, _g_base, _b_base) = crate::physics::blackbody_to_rgb(temp);
+    } * shader_params.brightness_scale;
 
     // --- Disk velocity at this position ---
     let velocity = crate::physics::disk_velocity_vector(metric, position);
@@ -98,18 +104,19 @@ pub fn shade_disk(
     // Doppler factor for energy shift
     let g_doppler = crate::physics::doppler_factor(velocity, photon_dir);
 
-    // Relativistic beaming: intensity scales as g_Doppler^4
-    // Total intensity factor = g_grav * (g_Doppler)^4
+    // Relativistic beaming: intensity scales as g_Doppler^4 so the
+    // approaching side of the disk is dramatically brighter than the
+    // receding side.
     let beaming = g_doppler.powi(4);
-    let _intensity_factor = g_grav * beaming;
 
     // Apply redshift/beaming multipliers for artistic control
     let g_grav_adj = 1.0 + (g_grav - 1.0) * shader_params.redshift_factor;
     let beaming_adj = 1.0 + (beaming - 1.0) * shader_params.beaming_factor;
 
-    // --- Doppler shifts temperature for color ---
-    // The observed temperature is shifted by the Doppler factor
-    // But only the approaching side gets blueshifted, receding gets redshifted
+    // --- Doppler shifts temperature for color and intensity ---
+    // The observed temperature shifts by g_Doppler (blueshift on the
+    // approaching side, redshift on the receding side), and the intensity is
+    // boosted by g_Doppler^4.
     let temp_observed = temp * g_doppler;
     let (r_d, g_d, b_d) = crate::physics::blackbody_to_rgb(temp_observed.clamp(1000.0, 40000.0));
     let mut color = Pixel::new(r_d, g_d, b_d) * emissivity * (g_grav_adj * beaming_adj);
@@ -196,34 +203,36 @@ fn disk_emissivity_power_law(r: f32, r_in: f32, eps_in: f32, exponent: f32) -> f
 pub mod presets {
     use super::*;
 
+    /// Neutral reference look: physical constants, moderate turbulence.
     pub fn default_preset() -> DiskShaderParams {
-        DiskShaderParams {
-            temperature_profile: TemperatureProfile::ShakuraSunyaev,
-            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
-            doppler_factor: 1.0,
-            redshift_factor: 1.0,
-            beaming_factor: 1.0,
-            turbulence_strength: 0.1,
-            spiral_strength: 0.05,
-        }
+        DiskShaderParams::default()
     }
 
+    /// The Interstellar look: brilliant white-gold inner disk falling off to
+    /// deep orange, strong relativistic beaming on the approaching side, and
+    /// restrained plasma structure.
     pub fn interstellar_preset() -> DiskShaderParams {
         DiskShaderParams {
             temperature_profile: TemperatureProfile::ShakuraSunyaev,
             emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
+            inner_temperature_k: 4_900.0,
+            brightness_scale: 3.0,
             doppler_factor: 1.0,
             redshift_factor: 0.8,
-            beaming_factor: 1.2,
-            turbulence_strength: 0.15,
-            spiral_strength: 0.08,
+            beaming_factor: 1.15,
+            turbulence_strength: 0.12,
+            spiral_strength: 0.06,
         }
     }
 
+    /// Neutral exposure, no post-processing: for comparing against the
+    /// physics rather than for looking at.
     pub fn scientific_preset() -> DiskShaderParams {
         DiskShaderParams {
             temperature_profile: TemperatureProfile::ShakuraSunyaev,
             emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
+            inner_temperature_k: 4_800.0,
+            brightness_scale: 2.0,
             doppler_factor: 1.0,
             redshift_factor: 1.0,
             beaming_factor: 1.0,
@@ -232,10 +241,13 @@ pub mod presets {
         }
     }
 
+    /// Punchier beaming and flatter falloff: maximum left/right asymmetry.
     pub fn high_contrast_preset() -> DiskShaderParams {
         DiskShaderParams {
             temperature_profile: TemperatureProfile::ShakuraSunyaev,
-            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
+            emissivity_profile: EmissivityProfile::PowerLaw { exponent: -1.5 },
+            inner_temperature_k: 5_200.0,
+            brightness_scale: 4.0,
             doppler_factor: 1.0,
             redshift_factor: 1.0,
             beaming_factor: 1.5,

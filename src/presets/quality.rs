@@ -1,4 +1,4 @@
-use crate::renderer::cpu::RayMarchConfig;
+use crate::renderer::cpu::ray_march::RayMarchConfig;
 
 /// Quality configuration derived from QualityPreset.
 #[derive(Clone, Copy, Debug)]

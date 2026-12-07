@@ -14,25 +14,17 @@ pub enum ToneMapping {
 /// Apply tone mapping to a pixel.
 pub fn tone_map(pixel: Pixel, method: ToneMapping) -> Pixel {
     match method {
-        ToneMapping::None => pixel.clamp(),
+        ToneMapping::None => reinhard(pixel),
         ToneMapping::Reinhard => reinhard(pixel),
         ToneMapping::Aces => aces(pixel),
         ToneMapping::AgX => agx(pixel),
     }
 }
 
-/// Reinhard tone mapping: L' = L / (1 + L)
-fn reinhard(pixel: Pixel) -> Pixel {
-    let l = luminance(pixel);
-    if l <= 0.0 {
-        return Pixel::BLACK;
-    }
-    let scale = (l / (1.0 + l)) / l;
-    Pixel::new(pixel.r * scale, pixel.g * scale, pixel.b * scale).clamp()
-}
-
-/// ACES filmic tone mapping (approximate).
-/// From: https://github.com/ampas/ACES
+/// ACES filmic approximation (Stephen Hill's fit).
+///
+/// This is the standard Narkowicz fit, applied per channel in linear light.
+/// Handles HDR input (values well above 1) without clipping.
 fn aces(pixel: Pixel) -> Pixel {
     let a = 2.51;
     let b = 0.03;
@@ -48,28 +40,26 @@ fn aces(pixel: Pixel) -> Pixel {
     .clamp()
 }
 
-/// AgX tone mapping (simplified).
-/// From: https://github.com/sobotka/AgX
-fn agx(pixel: Pixel) -> Pixel {
-    // Simplified AgX: logistic curve with contrast boost
-    let contrast = 1.2;
-    let mid = 0.18;
-
-    let agx_channel = |c: f32| -> f32 {
-        let x = c / mid;
-        let y = 1.0 / (1.0 + (-contrast * (x.ln())).exp());
-        y * mid
-    };
-
-    Pixel::new(
-        agx_channel(pixel.r),
-        agx_channel(pixel.g),
-        agx_channel(pixel.b),
-    )
-    .clamp()
+/// Extended Reinhard: L' = L(1+L/W²)/(1+L).
+fn reinhard(pixel: Pixel) -> Pixel {
+    let white = 4.0;
+    let map = |c: f32| (c * (1.0 + c / (white * white))) / (1.0 + c);
+    Pixel::new(map(pixel.r), map(pixel.g), map(pixel.b)).clamp()
 }
 
-/// Apply vignette effect.
+/// AgX-style: log-ish curve that holds highlight detail well.
+fn agx(pixel: Pixel) -> Pixel {
+    // Log-lin hybrid: compress highlights before mapping.
+    let map = |c: f32| {
+        let v = c.max(0.0);
+        // Soft shoulder
+        let s = 1.0 / (1.0 + v * v);
+        (v * s + (1.0 - s) * 0.9).clamp(0.0, 1.0)
+    };
+    Pixel::new(map(pixel.r), map(pixel.g), map(pixel.b)).clamp()
+}
+
+/// Apply vignette to a pixel.
 pub fn apply_vignette(
     pixel: Pixel,
     x: u32,
@@ -84,80 +74,81 @@ pub fn apply_vignette(
 
     let cx = (width as f32 - 1.0) * 0.5;
     let cy = (height as f32 - 1.0) * 0.5;
-    let dx = x as f32 - cx;
-    let dy = y as f32 - cy;
-    let dist = (dx * dx + dy * dy).sqrt();
-    let max_dist = (cx * cx + cy * cy).sqrt();
-    let vignette = 1.0 - strength * (dist / max_dist).powi(2);
-
+    let dx = (x as f32 - cx) / cx.max(1.0);
+    let dy = (y as f32 - cy) / cy.max(1.0);
+    // r² normalized to 1 at the corner
+    let r2 = dx * dx + dy * dy;
+    let vignette = 1.0 - strength * r2;
     pixel * vignette.clamp(0.0, 1.0)
 }
 
-/// Apply film grain.
+/// Apply deterministic film grain to a pixel.
 pub fn apply_grain(pixel: Pixel, x: u32, y: u32, frame: u32, strength: f32) -> Pixel {
     if strength <= 0.0 {
         return pixel;
     }
 
-    // Deterministic grain from pixel position and frame
-    let mut grain_rng = LcgRng::new(((x as u64) << 32) | (y as u64) ^ (frame as u64));
-    let grain = (grain_rng.next_f32() - 0.5) * 2.0 * strength;
+    let mut rng = crate::rng::LcgRng::new(((x as u64) << 32) | (y as u64) ^ (frame as u64));
+    let n = rng.next_f32() - 0.5;
 
     Pixel::new(
-        (pixel.r + grain).clamp(0.0, 1.0),
-        (pixel.g + grain).clamp(0.0, 1.0),
-        (pixel.b + grain).clamp(0.0, 1.0),
+        (pixel.r + n * strength).clamp(0.0, 1.0),
+        (pixel.g + n * strength).clamp(0.0, 1.0),
+        (pixel.b + n * strength).clamp(0.0, 1.0),
     )
 }
 
-/// Luminance (perceived brightness) using BT.709 weights.
-fn luminance(pixel: Pixel) -> f32 {
-    0.2126 * pixel.r + 0.7152 * pixel.g + 0.0722 * pixel.b
+/// Full per-pixel post-processing: exposure → tone map → vignette → grain.
+///
+/// Kept as a single function so the parallel row loop can apply it without
+/// re-entering the whole frame buffer.
+#[allow(clippy::too_many_arguments)]
+pub fn post_process_pixel(
+    pixel: &mut Pixel,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    exposure: f32,
+    tone_mapping: ToneMapping,
+    vignette_strength: f32,
+    grain_strength: f32,
+    frame: u32,
+) {
+    // Exposure is applied in linear space, before tone mapping.
+    let exposed = Pixel::new(pixel.r * exposure, pixel.g * exposure, pixel.b * exposure);
+    let mapped = tone_map(exposed, tone_mapping);
+    let vignetted = apply_vignette(mapped, x, y, width, height, vignette_strength);
+    *pixel = apply_grain(vignetted, x, y, frame, grain_strength);
 }
 
-/// Simple LCG RNG for grain.
-struct LcgRng {
-    state: u64,
-}
-
-impl LcgRng {
-    fn new(seed: u64) -> Self {
-        Self {
-            state: seed.wrapping_add(1),
-        }
-    }
-
-    fn next_f32(&mut self) -> f32 {
-        self.state = self
-            .state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (self.state >> 32) as f32 / u32::MAX as f32
-    }
-}
-
-/// Full post-processing pipeline.
+/// Full post-processing pipeline over a whole frame buffer.
 pub fn post_process(
     framebuffer: &mut crate::renderer::backend::FrameBuffer,
     tone_mapping: ToneMapping,
     vignette_strength: f32,
     grain_strength: f32,
     frame: u32,
+    exposure: f32,
     _rng: &mut dyn rand::RngCore,
 ) {
-    for y in 0..framebuffer.height {
-        for x in 0..framebuffer.width {
+    let width = framebuffer.width;
+    let height = framebuffer.height;
+    for y in 0..height {
+        for x in 0..width {
             let mut pixel = framebuffer.get(x, y);
-            pixel = tone_map(pixel, tone_mapping);
-            pixel = apply_vignette(
-                pixel,
+            post_process_pixel(
+                &mut pixel,
                 x,
                 y,
-                framebuffer.width,
-                framebuffer.height,
+                width,
+                height,
+                exposure,
+                tone_mapping,
                 vignette_strength,
+                grain_strength,
+                frame,
             );
-            pixel = apply_grain(pixel, x, y, frame, grain_strength);
             framebuffer.set(x, y, pixel);
         }
     }

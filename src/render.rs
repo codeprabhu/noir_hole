@@ -180,10 +180,13 @@ fn save_debug_layers(
         max_disk_crossings: 3,
     };
 
-    // Shader params for debug layers
+    // Debug layers are diagnostics: clean physical parameters, no turbulence
+    // or spiral structure, so the geodesics are what you are looking at.
     let shader_params = DiskShaderParams {
-        temperature_profile: TemperatureProfile::PowerLaw { exponent: -0.75 },
-        emissivity_profile: EmissivityProfile::PowerLaw { exponent: -3.0 },
+        temperature_profile: TemperatureProfile::ShakuraSunyaev,
+        emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
+        inner_temperature_k: 4_800.0,
+        brightness_scale: 2.0,
         doppler_factor: 1.0,
         redshift_factor: 1.0,
         beaming_factor: 1.0,
@@ -507,8 +510,10 @@ fn render_disk_only(
 
     // Use disk shader
     let shader_params = DiskShaderParams {
-        temperature_profile: TemperatureProfile::PowerLaw { exponent: -0.75 },
-        emissivity_profile: EmissivityProfile::PowerLaw { exponent: -3.0 },
+        temperature_profile: TemperatureProfile::ShakuraSunyaev,
+        emissivity_profile: EmissivityProfile::PowerLaw { exponent: -2.0 },
+        inner_temperature_k: 4_800.0,
+        brightness_scale: 2.0,
         doppler_factor: 1.0,
         redshift_factor: 1.0,
         beaming_factor: 1.0,

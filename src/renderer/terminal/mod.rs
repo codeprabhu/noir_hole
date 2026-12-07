@@ -63,71 +63,17 @@ impl RenderBackend for TerminalBackend {
         _rng: &mut dyn rand::RngCore,
         framebuffer: &mut FrameBuffer,
     ) {
-        let params = crate::physics::PhysicsParams::new(
-            scene.black_hole.mass,
-            scene.accretion_disk.inner_radius,
-            scene.accretion_disk.outer_radius,
-            scene.accretion_disk.rotation_velocity,
-        );
+        // The terminal does not reimplement the physics or the shading: it
+        // delegates to the shared CPU renderer, which is the same code path
+        // used for offline image output. Only the presentation differs.
+        let mut cpu = crate::renderer::cpu::CpuRenderer::new();
+        cpu.set_master_seed(self.master_seed);
+        cpu.set_quality(&crate::presets::QualityConfig::from_preset(
+            crate::config::QualityPreset::Low,
+        ));
+        cpu.set_visual_preset(&crate::renderer::cpu::disk_shader::presets::interstellar_preset());
 
-        let width = framebuffer.width;
-        let height = framebuffer.height;
-
-        for y in 0..height {
-            for x in 0..width {
-                let ndc_x = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0)
-                    * camera.aspect
-                    * camera.tan_half_fov;
-                let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera.tan_half_fov;
-                let ray = camera.generate_ray(ndc_x, ndc_y);
-
-                // Use default shader params for terminal (Interstellar-like)
-                let shader_params = crate::renderer::cpu::disk_shader::DiskShaderParams {
-                    temperature_profile:
-                        crate::renderer::cpu::disk_shader::TemperatureProfile::ShakuraSunyaev,
-                    emissivity_profile:
-                        crate::renderer::cpu::disk_shader::EmissivityProfile::PowerLaw {
-                            exponent: -2.0,
-                        },
-                    doppler_factor: 1.0,
-                    redshift_factor: 0.8,
-                    beaming_factor: 1.2,
-                    turbulence_strength: 0.15,
-                    spiral_strength: 0.08,
-                };
-
-                let pixel = crate::renderer::cpu::ray_march::trace_ray(
-                    ray,
-                    scene,
-                    &params,
-                    &crate::renderer::cpu::ray_march::RayMarchConfig {
-                        max_steps: 256,
-                        adaptive: true,
-                        min_step: 0.01,
-                        max_step: 0.5,
-                        error_tolerance: 1e-3,
-                        max_disk_crossings: 3,
-                    },
-                    &shader_params,
-                    x,
-                    y,
-                    time,
-                    self.master_seed,
-                );
-
-                framebuffer.set(x, y, pixel);
-            }
-        }
-
-        // Post-processing
-        crate::renderer::cpu::compositing::post_process(
-            framebuffer,
-            crate::renderer::cpu::compositing::ToneMapping::Aces,
-            0.3,
-            0.0,
-            self.frame_count,
-            _rng,
-        );
+        cpu.render_frame(scene, camera, time, _rng, framebuffer);
 
         self.frame_count += 1;
     }
@@ -147,7 +93,7 @@ impl RenderBackend for TerminalBackend {
     }
 
     fn resize(&mut self, _width: u32, _height: u32) {
-        // Terminal size is handled by crossterm::terminal::size() at present time
+        // Terminal size is queried from crossterm at present time.
     }
 
     fn capabilities(&self) -> BackendCapabilities {

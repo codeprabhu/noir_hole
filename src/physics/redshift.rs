@@ -122,22 +122,24 @@ pub fn disk_velocity_vector(metric: &SchwarzschildMetric, pos: Vec3) -> Vec3 {
     Vec3::new(-pos.z / r_cyl, 0.0, pos.x / r_cyl) * v_mag
 }
 
-/// Temperature profile for accretion disk (Shakura-Sunyaev).
+/// Temperature profile for a thin accretion disk (Shakura-Sunyaev).
 ///
-/// T(r) = T_0 * (r/r_in)^{-3/4} * (1 - sqrt(r_in/r))^{1/4}
+/// T(r) = T_0 * (r_in/r)^{3/4} * (1 - √(r_in/r))^{1/4}
 ///
-/// This includes the inner boundary condition where viscous stress goes to zero
-/// at the ISCO, causing temperature to drop to zero at the inner edge.
-///
-/// For visual purposes, we cap the temperature at the inner edge.
+/// The second factor is the zero-torque inner boundary condition (Novikov-
+/// Thorne): the viscous stress — and hence the dissipation rate — vanishes at
+/// the inner edge, so the temperature also drops there. The raw profile goes
+/// to exactly 0 at r_in, which would black out the hottest, most prominent
+/// part of the disk, so a small floor is applied.
 pub fn disk_temperature(r: f32, r_in: f32, t_in: f32) -> f32 {
     if r <= r_in {
         return t_in;
     }
 
-    let r_ratio = r_in / r;
-    let power_law = r_ratio.powf(0.75);
-    let inner_boundary = (1.0 - (r_in / r).sqrt()).powf(0.25).max(0.0);
+    let ratio = r_in / r;
+    let power_law = ratio.powf(0.75);
+    // Floor the boundary factor so the inner edge stays visible.
+    let inner_boundary = (1.0 - ratio.sqrt()).max(0.05).powf(0.25);
 
     t_in * power_law * inner_boundary
 }
@@ -170,36 +172,36 @@ pub fn disk_emissivity_power_law(r: f32, r_in: f32, eps_in: f32, exponent: f32) 
     eps_in * (r_in / r).powf(-exponent)
 }
 
-/// Convert blackbody temperature to RGB (approximate).
-/// Uses the Tanner Helland algorithm for blackbody to RGB conversion.
+/// Convert blackbody temperature to RGB.
+///
+/// Uses the Tanner Helland algorithm, which works in units of 100 K: the
+/// input is divided by 100 and the thresholds are 66 (=6600 K) and 19
+/// (=1900 K). Getting this scaling wrong makes every temperature clamp to
+/// white, which is why this is spelled out explicitly here.
 pub fn blackbody_to_rgb(temp_k: f32) -> (f32, f32, f32) {
-    let t = temp_k.clamp(1000.0, 40000.0);
+    let t = (temp_k.clamp(1000.0, 40000.0)) / 100.0;
 
     // Red
-    let r = if t <= 6600.0 {
+    let r = if t <= 66.0 {
         255.0
     } else {
-        let tmp = 329.699 * (t - 6000.0).powf(-0.133205);
-        tmp.clamp(0.0, 255.0)
+        (329.699 * (t - 60.0).powf(-0.133_205)).clamp(0.0, 255.0)
     };
 
     // Green
-    let g = if t <= 6600.0 {
-        let tmp = 99.471 * t.ln() - 161.120;
-        tmp.clamp(0.0, 255.0)
+    let g = if t <= 66.0 {
+        (99.471 * t.ln() - 161.120).clamp(0.0, 255.0)
     } else {
-        let tmp = 288.122 * (t - 6000.0).powf(-0.075515);
-        tmp.clamp(0.0, 255.0)
+        (288.122 * (t - 60.0).powf(-0.075_515)).clamp(0.0, 255.0)
     };
 
     // Blue
-    let b = if t >= 6600.0 {
+    let b = if t >= 66.0 {
         255.0
-    } else if t <= 1900.0 {
+    } else if t <= 19.0 {
         0.0
     } else {
-        let tmp = 138.518 * (t - 1000.0).ln() - 305.045;
-        tmp.clamp(0.0, 255.0)
+        (138.518 * (t - 10.0).ln() - 305.045).clamp(0.0, 255.0)
     };
 
     (r / 255.0, g / 255.0, b / 255.0)

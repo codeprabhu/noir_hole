@@ -8,47 +8,17 @@ use crate::physics::PhysicsParams;
 use crate::renderer::backend::{BackendCapabilities, FrameBuffer, RenderBackend};
 use crate::scene::Scene;
 
-/// CPU-based renderer implementation.
+/// CPU-based renderer.
+///
+/// The frame is traced in parallel with rayon by row, which is embarrassingly
+/// parallel because every ray is independent and the procedural generation is
+/// seeded from (x, y, master_seed) rather than from shared RNG state.
 pub struct CpuRenderer {
-    config: RayMarchConfig,
+    config: ray_march::RayMarchConfig,
     shader_params: disk_shader::DiskShaderParams,
-    starfield_config: starfield::StarfieldConfig,
     compositing_config: CompositingConfig,
     frame_count: u32,
     master_seed: u64,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct RayMarchConfig {
-    pub max_steps: u32,
-    pub adaptive: bool,
-    pub min_step: f32,
-    pub max_step: f32,
-    pub error_tolerance: f32,
-}
-
-impl Default for RayMarchConfig {
-    fn default() -> Self {
-        Self {
-            max_steps: 256,
-            adaptive: true,
-            min_step: 0.01,
-            max_step: 0.5,
-            error_tolerance: 1e-3,
-        }
-    }
-}
-
-impl From<RayMarchConfig> for crate::physics::geodesic::GeodesicConfig {
-    fn from(cfg: RayMarchConfig) -> Self {
-        crate::physics::geodesic::GeodesicConfig {
-            max_steps: cfg.max_steps,
-            adaptive: cfg.adaptive,
-            min_step: cfg.min_step,
-            max_step: cfg.max_step,
-            error_tolerance: cfg.error_tolerance,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,14 +26,16 @@ pub struct CompositingConfig {
     pub tone_mapping: compositing::ToneMapping,
     pub vignette_strength: f32,
     pub grain_strength: f32,
+    pub exposure: f32,
 }
 
 impl Default for CompositingConfig {
     fn default() -> Self {
         Self {
             tone_mapping: compositing::ToneMapping::Aces,
-            vignette_strength: 0.3,
+            vignette_strength: 0.25,
             grain_strength: 0.0,
+            exposure: 1.0,
         }
     }
 }
@@ -71,9 +43,8 @@ impl Default for CompositingConfig {
 impl CpuRenderer {
     pub fn new() -> Self {
         Self {
-            config: RayMarchConfig::default(),
+            config: ray_march::RayMarchConfig::default(),
             shader_params: disk_shader::DiskShaderParams::default(),
-            starfield_config: starfield::StarfieldConfig::default(),
             compositing_config: CompositingConfig::default(),
             frame_count: 0,
             master_seed: 0,
@@ -81,15 +52,13 @@ impl CpuRenderer {
     }
 
     pub fn with_config(
-        ray_march: RayMarchConfig,
+        ray_march: ray_march::RayMarchConfig,
         shader: disk_shader::DiskShaderParams,
-        starfield: starfield::StarfieldConfig,
         compositing: CompositingConfig,
     ) -> Self {
         Self {
             config: ray_march,
             shader_params: shader,
-            starfield_config: starfield,
             compositing_config: compositing,
             frame_count: 0,
             master_seed: 0,
@@ -108,6 +77,10 @@ impl CpuRenderer {
     pub fn set_visual_preset(&mut self, preset: &disk_shader::DiskShaderParams) {
         self.shader_params = *preset;
     }
+
+    pub fn set_compositing(&mut self, compositing: CompositingConfig) {
+        self.compositing_config = compositing;
+    }
 }
 
 impl Default for CpuRenderer {
@@ -122,7 +95,7 @@ impl RenderBackend for CpuRenderer {
         scene: &Scene,
         camera: &CameraFrame,
         time: f32,
-        _rng: &mut dyn rand::RngCore,
+        rng: &mut dyn rand::RngCore,
         framebuffer: &mut FrameBuffer,
     ) {
         let params = PhysicsParams::new(
@@ -132,52 +105,70 @@ impl RenderBackend for CpuRenderer {
             scene.accretion_disk.rotation_velocity,
         );
 
-        self.starfield_config = (&scene.starfield).into();
-
         let width = framebuffer.width;
         let height = framebuffer.height;
+        let config = self.config;
+        let shader_params = self.shader_params;
+        let compositing = self.compositing_config;
+        let master_seed = self.master_seed;
+        let frame = self.frame_count;
+        let _ = rng;
 
-        for y in 0..height {
-            for x in 0..width {
-                let ndc_x = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0)
-                    * camera.aspect
-                    * camera.tan_half_fov;
-                let ndc_y = (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera.tan_half_fov;
-                let ray = camera.generate_ray(ndc_x, ndc_y);
+        // Trace all rows in parallel. Each row produces its own pixel data,
+        // which is then written back at its offset.
+        use rayon::prelude::*;
 
-                let pixel = ray_march::trace_ray(
-                    ray,
-                    scene,
-                    &params,
-                    &ray_march::RayMarchConfig {
-                        max_steps: self.config.max_steps,
-                        adaptive: self.config.adaptive,
-                        min_step: self.config.min_step,
-                        max_step: self.config.max_step,
-                        error_tolerance: self.config.error_tolerance,
-                        max_disk_crossings: 3,
-                    },
-                    &self.shader_params,
-                    x,
-                    y,
-                    time,
-                    self.master_seed,
-                );
+        let rows: Vec<Vec<crate::renderer::backend::Pixel>> = (0..height)
+            .into_par_iter()
+            .map(|y| {
+                let mut row = Vec::with_capacity(width as usize);
+                for x in 0..width {
+                    let ndc_x = (2.0 * (x as f32 + 0.5) / width as f32 - 1.0)
+                        * camera.aspect
+                        * camera.tan_half_fov;
+                    let ndc_y =
+                        (1.0 - 2.0 * (y as f32 + 0.5) / height as f32) * camera.tan_half_fov;
+                    let ray = camera.generate_ray(ndc_x, ndc_y);
 
-                framebuffer.set(x, y, pixel);
+                    let mut pixel = ray_march::trace_ray(
+                        ray,
+                        scene,
+                        &params,
+                        &config,
+                        &shader_params,
+                        x,
+                        y,
+                        time,
+                        master_seed,
+                    );
+
+                    // Post-process per pixel. Exposure comes first, in linear
+                    // space, before tone mapping.
+                    compositing::post_process_pixel(
+                        &mut pixel,
+                        x,
+                        y,
+                        width,
+                        height,
+                        compositing.exposure,
+                        compositing.tone_mapping,
+                        compositing.vignette_strength,
+                        compositing.grain_strength,
+                        frame,
+                    );
+                    row.push(pixel);
+                }
+                row
+            })
+            .collect();
+
+        for (y, row) in rows.into_iter().enumerate() {
+            for (x, pixel) in row.into_iter().enumerate() {
+                framebuffer.set(x as u32, y as u32, pixel);
             }
         }
 
-        compositing::post_process(
-            framebuffer,
-            self.compositing_config.tone_mapping,
-            self.compositing_config.vignette_strength,
-            self.compositing_config.grain_strength,
-            self.frame_count,
-            _rng,
-        );
-
-        self.frame_count += 1;
+        self.frame_count = self.frame_count.wrapping_add(1);
     }
 
     fn present(&mut self, _framebuffer: &FrameBuffer) -> Result<(), crate::error::RenderError> {
@@ -188,15 +179,15 @@ impl RenderBackend for CpuRenderer {
 
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities {
-            max_width: 10000,
-            max_height: 10000,
+            max_width: 8192,
+            max_height: 8192,
             supports_hdr: false,
             supports_compute: false,
-            name: "CPU",
+            name: "CPU (rayon)",
         }
     }
 
     fn name(&self) -> &'static str {
-        "CPU Renderer"
+        "CPU Renderer (rayon)"
     }
 }
