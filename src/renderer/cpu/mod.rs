@@ -15,28 +15,9 @@ use crate::scene::Scene;
 pub struct CpuRenderer {
     config: ray_march::RayMarchConfig,
     shader_params: disk_shader::DiskShaderParams,
-    compositing_config: CompositingConfig,
+    compositing_config: compositing::CompositingConfig,
     bloom_config: bloom::BloomConfig,
     frame_count: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct CompositingConfig {
-    pub tone_mapping: compositing::ToneMapping,
-    pub vignette_strength: f32,
-    pub grain_strength: f32,
-    pub exposure: f32,
-}
-
-impl Default for CompositingConfig {
-    fn default() -> Self {
-        Self {
-            tone_mapping: compositing::ToneMapping::Aces,
-            vignette_strength: 0.25,
-            grain_strength: 0.0,
-            exposure: 1.0,
-        }
-    }
 }
 
 impl CpuRenderer {
@@ -44,7 +25,7 @@ impl CpuRenderer {
         Self {
             config: ray_march::RayMarchConfig::default(),
             shader_params: disk_shader::DiskShaderParams::default(),
-            compositing_config: CompositingConfig::default(),
+            compositing_config: compositing::CompositingConfig::default(),
             bloom_config: bloom::BloomConfig::default(),
             frame_count: 0,
         }
@@ -53,7 +34,7 @@ impl CpuRenderer {
     pub fn with_config(
         ray_march: ray_march::RayMarchConfig,
         shader: disk_shader::DiskShaderParams,
-        compositing: CompositingConfig,
+        compositing: compositing::CompositingConfig,
     ) -> Self {
         Self {
             config: ray_march,
@@ -75,7 +56,7 @@ impl CpuRenderer {
         self.shader_params = *preset;
     }
 
-    pub fn set_compositing(&mut self, compositing: CompositingConfig) {
+    pub fn set_compositing(&mut self, compositing: compositing::CompositingConfig) {
         self.compositing_config = compositing;
     }
 
@@ -156,14 +137,11 @@ impl RenderBackend for CpuRenderer {
                     let mut pixel = framebuffer.get(x, y);
                     compositing::post_process_pixel(
                         &mut pixel,
+                        &compositing,
                         x,
                         y,
                         width,
                         height,
-                        compositing.exposure,
-                        compositing.tone_mapping,
-                        compositing.vignette_strength,
-                        compositing.grain_strength,
                         frame,
                     );
                     row.push(pixel);

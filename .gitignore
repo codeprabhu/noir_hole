@@ -17,3 +17,4 @@
 *.pkg.tar.zst
 *.pkg.tar.xz
 *.png
+!screenshots/*.png

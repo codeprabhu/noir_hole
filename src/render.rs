@@ -33,7 +33,7 @@ pub fn render_to_png(config: Config, render_config: RenderConfig) -> Result<(), 
     let mut renderer = CpuRenderer::new();
     renderer.set_quality(&crate::presets::QualityConfig::from_preset(config.quality));
     renderer.set_visual_preset(&crate::presets::visual_preset(config.preset));
-    renderer.set_compositing(crate::renderer::cpu::CompositingConfig {
+    renderer.set_compositing(crate::renderer::cpu::compositing::CompositingConfig {
         tone_mapping: config.rendering.tone_mapping,
         vignette_strength: config.rendering.vignette_strength,
         grain_strength: config.rendering.film_grain_strength,

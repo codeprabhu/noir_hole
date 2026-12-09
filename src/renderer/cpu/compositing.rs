@@ -1,5 +1,29 @@
 use crate::renderer::backend::Pixel;
 
+/// Post-processing parameters: exposure, tone mapping, vignette, grain.
+#[derive(Clone, Copy, Debug)]
+pub struct CompositingConfig {
+    /// Tone mapping operator.
+    pub tone_mapping: ToneMapping,
+    /// Vignette strength; 0 disables it.
+    pub vignette_strength: f32,
+    /// Film grain strength; 0 disables it.
+    pub grain_strength: f32,
+    /// Exposure multiplier applied in linear space before tone mapping.
+    pub exposure: f32,
+}
+
+impl Default for CompositingConfig {
+    fn default() -> Self {
+        Self {
+            tone_mapping: ToneMapping::Aces,
+            vignette_strength: 0.12,
+            grain_strength: 0.0,
+            exposure: 1.0,
+        }
+    }
+}
+
 /// Tone mapping operators.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -94,26 +118,26 @@ pub fn apply_grain(pixel: Pixel, x: u32, y: u32, frame: u32, strength: f32) -> P
     )
 }
 
-/// Full per-pixel post-processing: exposure → tone map → vignette → grain.
+/// Run the whole post chain on one pixel: exposure, tone map, vignette, grain.
 ///
-/// Kept as a single function so the parallel row loop can apply it without
-/// re-entering the whole frame buffer.
-#[allow(clippy::too_many_arguments)]
+/// Exposure is applied in linear space, before tone mapping. Grouping the
+/// settings into a struct keeps the call site readable inside the parallel row
+/// loop.
 pub fn post_process_pixel(
     pixel: &mut Pixel,
+    config: &CompositingConfig,
     x: u32,
     y: u32,
     width: u32,
     height: u32,
-    exposure: f32,
-    tone_mapping: ToneMapping,
-    vignette_strength: f32,
-    grain_strength: f32,
     frame: u32,
 ) {
-    // Exposure is applied in linear space, before tone mapping.
-    let exposed = Pixel::new(pixel.r * exposure, pixel.g * exposure, pixel.b * exposure);
-    let mapped = tone_map(exposed, tone_mapping);
-    let vignetted = apply_vignette(mapped, x, y, width, height, vignette_strength);
-    *pixel = apply_grain(vignetted, x, y, frame, grain_strength);
+    let exposed = Pixel::new(
+        pixel.r * config.exposure,
+        pixel.g * config.exposure,
+        pixel.b * config.exposure,
+    );
+    let mapped = tone_map(exposed, config.tone_mapping);
+    let vignetted = apply_vignette(mapped, x, y, width, height, config.vignette_strength);
+    *pixel = apply_grain(vignetted, x, y, frame, config.grain_strength);
 }
